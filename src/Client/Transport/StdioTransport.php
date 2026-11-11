@@ -118,6 +118,8 @@ class StdioTransport {
             private LoggerInterface $logger;
             /** @var resource */
             private $process;
+            /** Start of a message whose newline has not arrived yet */
+            private string $partialLine = '';
 
             /**
              * @param resource $pipe
@@ -136,14 +138,28 @@ class StdioTransport {
              * @return JsonRpcMessage|Exception|null The received message, an exception, or null if no message is available.
              */
             public function receive(): mixed {
-                $buffer = '';
-                while (($chunk = fgets($this->pipe)) !== false) {
-                    $buffer .= $chunk;
+                // At EOF a last message may be left that ended without a newline.
+                while (($chunk = fgets($this->pipe)) !== false
+                    || ($this->partialLine !== '' && feof($this->pipe))
+                ) {
+                    $this->partialLine .= (string) $chunk;
 
-                    // Assuming each message is delimited by a newline.
-                    if (str_ends_with(trim($buffer), '}') || str_ends_with(trim($buffer), ']')) {
+                    // Messages are delimited by newlines. On the non-blocking pipe
+                    // fgets() also returns the part of a line that has arrived so
+                    // far, so the start of a large message waits here for the rest.
+                    if (!str_ends_with($this->partialLine, "\n") && !feof($this->pipe)) {
+                        continue;
+                    }
+
+                    $buffer = trim($this->partialLine);
+                    $this->partialLine = '';
+
+                    if ($buffer !== '') {
                         try {
-                            $data = json_decode(trim($buffer), true, 512, JSON_THROW_ON_ERROR);
+                            $data = json_decode($buffer, true, 512, JSON_THROW_ON_ERROR);
+                            if (!is_array($data)) {
+                                throw new InvalidArgumentException('Invalid JSON-RPC message: expected a JSON object.');
+                            }
                             $jsonRpcMessage = $this->instantiateJsonRpcMessage($data);
                             $this->logger->debug('Received JsonRpcMessage: ' . json_encode($jsonRpcMessage, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
                             return $jsonRpcMessage;
@@ -193,6 +209,15 @@ class StdioTransport {
                 if (!isset($data['jsonrpc']) || $data['jsonrpc'] !== '2.0') {
                     throw new InvalidArgumentException('Invalid JSON-RPC version.');
                 }
+
+                // RequestId takes only a string or an integer, and the message
+                // classes a string method; other types end in a TypeError
+                if (isset($data['id']) && !is_string($data['id']) && !is_int($data['id'])) {
+                    throw new InvalidArgumentException('Invalid JSON-RPC id: expected a string or an integer.');
+                }
+                if (isset($data['method']) && !is_string($data['method'])) {
+                    throw new InvalidArgumentException('Invalid JSON-RPC method: expected a string.');
+                }
             
                 // request/notification
                 if (isset($data['method'])) {
@@ -229,12 +254,15 @@ class StdioTransport {
                 }
             
                 // response/error
+                if (!isset($data['id'])) {
+                    throw new InvalidArgumentException('Invalid JSON-RPC response: id is missing or null.');
+                }
                 if (array_key_exists('error', $data)) {
                     // error response
                     $errorData = $data['error'];
                     return new JsonRpcMessage(new JSONRPCError(
                         jsonrpc: '2.0',
-                        id: isset($data['id']) ? new RequestId($data['id']) : null,
+                        id: new RequestId($data['id']),
                         error: new JsonRpcErrorObject(
                             code: $errorData['code'],
                             message: $errorData['message'],
@@ -245,7 +273,7 @@ class StdioTransport {
                     // success response
                     return new JsonRpcMessage(new JSONRPCResponse(
                         jsonrpc: '2.0',
-                        id: isset($data['id']) ? new RequestId($data['id']) : null,
+                        id: new RequestId($data['id']),
                         result: $data['result'] ?? null
                     ));
                 }
