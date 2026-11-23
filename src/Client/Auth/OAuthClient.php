@@ -1632,6 +1632,7 @@ class OAuthClient implements OAuthClientInterface
         }
 
         curl_setopt_array($ch, [
+            CURLOPT_PROTOCOLS => HttpUrl::CURL_PROTOCOLS,
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => http_build_query($params),
             CURLOPT_RETURNTRANSFER => true,

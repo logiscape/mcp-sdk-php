@@ -26,6 +26,7 @@ declare(strict_types=1);
 namespace Mcp\Client\Auth\Registration;
 
 use Mcp\Client\Auth\Discovery\AuthorizationServerMetadata;
+use Mcp\Client\Auth\HttpUrl;
 use Mcp\Client\Auth\OAuthException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -122,6 +123,7 @@ class DynamicClientRegistration
         $body = json_encode($metadata);
 
         curl_setopt_array($ch, [
+            CURLOPT_PROTOCOLS => HttpUrl::CURL_PROTOCOLS,
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_RETURNTRANSFER => true,

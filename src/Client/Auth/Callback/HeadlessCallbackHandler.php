@@ -25,6 +25,7 @@ declare(strict_types=1);
 
 namespace Mcp\Client\Auth\Callback;
 
+use Mcp\Client\Auth\HttpUrl;
 use Mcp\Client\Auth\OAuthException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -78,6 +79,12 @@ class HeadlessCallbackHandler implements AuthorizationCallbackInterface
             'authUrl' => $authUrl,
         ]);
 
+        if (!HttpUrl::isHttp($authUrl)) {
+            throw OAuthException::authorizationFailed(
+                'Refusing to request an authorization URL that is not an absolute http or https URL'
+            );
+        }
+
         $ch = curl_init($authUrl);
         if ($ch === false) {
             throw new OAuthException('Failed to initialize cURL for authorization request');
@@ -85,6 +92,7 @@ class HeadlessCallbackHandler implements AuthorizationCallbackInterface
 
         // Do NOT follow redirects - we want to capture the Location header
         curl_setopt_array($ch, [
+            CURLOPT_PROTOCOLS => HttpUrl::CURL_PROTOCOLS,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_TIMEOUT => (int) $this->timeout,

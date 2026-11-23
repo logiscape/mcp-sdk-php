@@ -2166,10 +2166,17 @@ class HttpServerTransport implements Transport
         // Optional: Check for required scope if configured
         // By default, scope checking is disabled. The audience (aud) claim validation
         // already ensures the token was issued for this specific API.
-        $requiredScope = $this->config->get('required_scope');
-        if ($requiredScope !== null && $requiredScope !== '' && $requiredScope !== false) {
-            $tokenScope = $result->claims['scope'] ?? '';
-            if (strpos((string)$tokenScope, (string)$requiredScope) === false) {
+        //
+        // Scopes are compared as whole tokens (RFC 6749 §3.3): the token's
+        // `scope` claim is a space-delimited list (RFC 9068 §2.2.3), or an
+        // array of strings from some issuers, and every configured scope must
+        // appear in it exactly. A substring test would let `admin:read`,
+        // `sysadmin` or `notadmin` satisfy a requirement for `admin`.
+        $requiredScopes = self::parseScopeList($this->config->get('required_scope'));
+        if ($requiredScopes !== []) {
+            $grantedScopes = self::parseScopeList($result->claims['scope'] ?? null);
+            if (array_diff($requiredScopes, $grantedScopes) !== []) {
+                $requiredScope = implode(' ', $requiredScopes);
                 return HttpMessage::createJsonResponse([
                     'error' => 'insufficient_scope',
                     'error_description' => "Token missing required scope: {$requiredScope}",
@@ -2182,6 +2189,35 @@ class HttpServerTransport implements Transport
         // Store the validated claims in the session for later use
         $session->setMetadata('oauth_claims', $result->claims);
         return null;
+    }
+
+    /**
+     * Normalize a scope value into a list of individual scope tokens.
+     *
+     * Accepts a space-delimited string (the OAuth wire form, also used for
+     * the `required_scope` option) or an array of strings. Anything else —
+     * null, false, an empty string — yields an empty list.
+     *
+     * @return list<string>
+     */
+    private static function parseScopeList(mixed $value): array
+    {
+        if (is_array($value)) {
+            $parts = array_filter($value, 'is_string');
+        } elseif (is_string($value) || is_int($value) || is_float($value)) {
+            $parts = preg_split('/\s+/', (string) $value) ?: [];
+        } else {
+            return [];
+        }
+
+        $scopes = [];
+        foreach ($parts as $part) {
+            $part = trim($part);
+            if ($part !== '') {
+                $scopes[] = $part;
+            }
+        }
+        return array_values(array_unique($scopes));
     }
 
     /**
