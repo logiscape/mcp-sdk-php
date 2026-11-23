@@ -25,14 +25,19 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   `sysadmin` satisfied `required_scope: 'admin'`. Scopes are now compared as
   whole space-delimited tokens (array-valued `scope` claims are also
   accepted), and a `required_scope` listing several space-separated scopes
-  — or given as an array — requires all of them.
+  — or given as an array of strings — requires all of them. Any other
+  `required_scope` value (for example `true`, a number, or an array with a
+  non-string entry) is now rejected with an `InvalidArgumentException` when
+  the transport is configured, instead of being interpreted as a substring.
 - **The OAuth client only follows and opens `http`/`https` URLs**
   ([GHSA-jgrx-28x5-cw94](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-jgrx-28x5-cw94)).
   Authorization-server metadata from a malicious MCP server or
   authorization server could set `authorization_endpoint` to an `ssh:`,
   `smb:`, `file:` or custom-scheme URI, which `LoopbackCallbackHandler`
   handed to `open`/`xdg-open`, launching that scheme's handler. Discovery
-  now rejects metadata whose `issuer`, `authorization_endpoint`,
+  now requires the authorization-server issuer to be an absolute http(s)
+  URL before deriving any metadata URL from it, and rejects metadata whose
+  `issuer`, `authorization_endpoint`,
   `token_endpoint`, `registration_endpoint`, `revocation_endpoint` or
   `introspection_endpoint` is not an absolute http(s) URL; the metadata
   fetcher refuses non-http(s) URLs (including server-supplied

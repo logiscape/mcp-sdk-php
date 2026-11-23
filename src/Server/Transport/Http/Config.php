@@ -79,6 +79,12 @@ class Config
             $this->validateAuthConfig($customOptions);
         }
 
+        // A malformed scope requirement must fail loudly at startup rather
+        // than silently relax (or disable) authorization.
+        if (array_key_exists('required_scope', $customOptions)) {
+            self::parseRequiredScope($customOptions['required_scope']);
+        }
+
         if (isset($customOptions['auto_detect']) && $customOptions['auto_detect'] === true) {
             $this->autoDetectOptions();
         } elseif (!isset($customOptions['auto_detect']) && $this->options['auto_detect']) {
@@ -143,7 +149,56 @@ class Config
      */
     public function set(string $key, $value): void
     {
+        if ($key === 'required_scope') {
+            self::parseRequiredScope($value);
+        }
         $this->options[$key] = $value;
+    }
+
+    /**
+     * Parse the `required_scope` option into the list of scopes a token
+     * must carry.
+     *
+     * Accepted forms: a space-delimited string (`'read write'`) or an array
+     * of such strings (`['read', 'write']`); every listed scope is
+     * required. Null, false, an empty or whitespace-only string, or an
+     * empty array mean "no scope requirement". Anything else is a
+     * configuration error — in particular `true` or a non-string array
+     * element, which would otherwise be easy to mistake for "enforce
+     * scopes" while actually enforcing none.
+     *
+     * @return list<string>
+     * @throws \InvalidArgumentException If the value has an unsupported shape
+     */
+    public static function parseRequiredScope(mixed $value): array
+    {
+        if ($value === null || $value === false) {
+            return [];
+        }
+
+        if (is_string($value)) {
+            $value = [$value];
+        } elseif (!is_array($value)) {
+            throw new \InvalidArgumentException(
+                'required_scope must be a space-delimited string or an array of strings, got ' . get_debug_type($value)
+            );
+        }
+
+        $scopes = [];
+        foreach ($value as $entry) {
+            if (!is_string($entry)) {
+                throw new \InvalidArgumentException(
+                    'required_scope array entries must be strings, got ' . get_debug_type($entry)
+                );
+            }
+            foreach (preg_split('/\s+/', $entry) ?: [] as $scope) {
+                if ($scope !== '') {
+                    $scopes[] = $scope;
+                }
+            }
+        }
+
+        return array_values(array_unique($scopes));
     }
     
     /**

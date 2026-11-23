@@ -165,7 +165,72 @@ final class HttpServerTransportRequiredScopeTest extends TestCase
             'false' => [false],
             'empty string' => [''],
             'whitespace only' => ['   '],
+            'empty array' => [[]],
         ];
+    }
+
+    /**
+     * @return array<string, array{mixed}>
+     */
+    public static function invalidRequirements(): array
+    {
+        return [
+            'true' => [true],
+            'integer' => [1],
+            'float' => [1.5],
+            'object' => [new \stdClass()],
+            'array of non-strings' => [[123]],
+            'array with a non-string entry' => [['admin', 5]],
+            'nested array' => [[['admin']]],
+        ];
+    }
+
+    /**
+     * A malformed `required_scope` is a configuration error at startup.
+     * Silently normalizing `true` or `[123]` to "no requirement" — or
+     * dropping the bad entry of `['admin', 5]` — would turn a deployer's
+     * attempt to enforce scopes into enforcing none (or fewer).
+     */
+    #[DataProvider('invalidRequirements')]
+    public function testInvalidRequirementIsRejectedAtConstruction(mixed $required): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('required_scope');
+        $this->transport($required, ['scope' => 'admin']);
+    }
+
+    /**
+     * Config::set() applies the same validation.
+     */
+    #[DataProvider('invalidRequirements')]
+    public function testInvalidRequirementIsRejectedBySet(mixed $required): void
+    {
+        $config = new \Mcp\Server\Transport\Http\Config(['auto_detect' => false]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $config->set('required_scope', $required);
+    }
+
+    /**
+     * If a malformed value reaches the transport anyway, every token is
+     * refused (fail closed) instead of scope checking being skipped.
+     */
+    public function testMalformedRequirementFailsClosedAtRequestTime(): void
+    {
+        $transport = $this->transport('admin', ['scope' => 'admin']);
+
+        // Bypass Config validation to simulate a value injected after the fact.
+        $configProp = new \ReflectionProperty(HttpServerTransport::class, 'config');
+        $configProp->setAccessible(true);
+        $config = $configProp->getValue($transport);
+        $optionsProp = new \ReflectionProperty($config, 'options');
+        $optionsProp->setAccessible(true);
+        $optionsProp->setValue($config, ['required_scope' => true] + $optionsProp->getValue($config));
+
+        $response = $this->authorize($transport);
+
+        $this->assertNotNull($response, 'A malformed requirement must not disable scope checking');
+        $this->assertSame(500, $response->getStatusCode());
     }
 
     /**

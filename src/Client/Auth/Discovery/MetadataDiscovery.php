@@ -157,6 +157,18 @@ class MetadataDiscovery
     ): AuthorizationServerMetadata {
         $this->logger->debug("Discovering authorization server metadata for: {$issuerUrl}");
 
+        // An issuer identifier is an absolute URL (RFC 8414 §2; RFC 9728 §2
+        // for authorization_servers entries). Check it as given, before the
+        // URL builders below default a missing scheme to https — otherwise
+        // a scheme-relative `//host` would be fetched and then pass the
+        // normalized issuer comparison against the metadata's real issuer.
+        if (!HttpUrl::isHttp($issuerUrl)) {
+            throw OAuthException::discoveryValidationFailed(
+                $issuerUrl,
+                'Authorization server issuer must be an absolute http or https URL'
+            );
+        }
+
         $urlsToTry = $this->getAuthServerMetadataUrls($issuerUrl);
 
         $lastError = null;

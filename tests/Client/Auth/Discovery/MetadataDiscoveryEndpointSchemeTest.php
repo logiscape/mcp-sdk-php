@@ -171,6 +171,53 @@ final class MetadataDiscoveryEndpointSchemeTest extends TestCase
     }
 
     /**
+     * Issuer identifiers that are not absolute http(s) URLs. 127.0.0.1:1 is
+     * used so that, without the check, the request fails fast offline.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function nonAbsoluteIssuers(): array
+    {
+        return [
+            'scheme-relative' => ['//127.0.0.1:1'],
+            'no scheme' => ['127.0.0.1:1'],
+            'non-http scheme' => ['ftp://127.0.0.1:1'],
+            'empty' => [''],
+        ];
+    }
+
+    /**
+     * The issuer is checked as given, before discovery URLs are derived
+     * from it. Previously a scheme-relative `//host` entry in
+     * authorization_servers was silently upgraded to https, fetched, and
+     * then matched the normalized `https://host` issuer in the metadata.
+     */
+    #[DataProvider('nonAbsoluteIssuers')]
+    public function testNonAbsoluteIssuerIsRejectedBeforeAnyRequest(string $issuer): void
+    {
+        try {
+            (new MetadataDiscovery(2.0))->discoverAuthorizationServerMetadata($issuer);
+            $this->fail('A non-absolute issuer must be rejected');
+        } catch (OAuthException $e) {
+            $this->assertStringContainsString('absolute http or https', $e->getMessage());
+        }
+    }
+
+    /**
+     * End to end against the local AS: a scheme-relative issuer is
+     * refused even though the server would answer.
+     */
+    public function testSchemeRelativeIssuerIsRejectedEvenWhenServerAnswers(): void
+    {
+        $this->serveMetadata([]);
+        $schemeRelative = substr(self::$origin, strlen('http:'));
+
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('absolute http or https');
+        (new MetadataDiscovery(5.0))->discoverAuthorizationServerMetadataWithoutIssuerMatch($schemeRelative);
+    }
+
+    /**
      * The shared fetcher refuses non-http(s) URLs outright — this guards
      * the server-supplied resource_metadata and authorization_servers URLs
      * as well as AS metadata locations. No network access is needed.

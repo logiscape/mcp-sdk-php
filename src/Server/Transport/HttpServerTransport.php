@@ -2172,9 +2172,18 @@ class HttpServerTransport implements Transport
         // array of strings from some issuers, and every configured scope must
         // appear in it exactly. A substring test would let `admin:read`,
         // `sysadmin` or `notadmin` satisfy a requirement for `admin`.
-        $requiredScopes = self::parseScopeList($this->config->get('required_scope'));
+        try {
+            $requiredScopes = Config::parseRequiredScope($this->config->get('required_scope'));
+        } catch (\InvalidArgumentException $e) {
+            // Config rejects malformed values up front; fail closed if one
+            // slipped in anyway rather than treat it as "no requirement".
+            return HttpMessage::createJsonResponse([
+                'error' => 'server_error',
+                'error_description' => 'Invalid required_scope configuration',
+            ], 500);
+        }
         if ($requiredScopes !== []) {
-            $grantedScopes = self::parseScopeList($result->claims['scope'] ?? null);
+            $grantedScopes = self::parseGrantedScopes($result->claims['scope'] ?? null);
             if (array_diff($requiredScopes, $grantedScopes) !== []) {
                 $requiredScope = implode(' ', $requiredScopes);
                 return HttpMessage::createJsonResponse([
@@ -2192,20 +2201,20 @@ class HttpServerTransport implements Transport
     }
 
     /**
-     * Normalize a scope value into a list of individual scope tokens.
+     * Normalize a token's `scope` claim into the list of granted scopes.
      *
-     * Accepts a space-delimited string (the OAuth wire form, also used for
-     * the `required_scope` option) or an array of strings. Anything else —
-     * null, false, an empty string — yields an empty list.
+     * Accepts the space-delimited string form (RFC 9068) or an array of
+     * strings. Any other shape grants nothing, so a malformed claim can
+     * only fail a scope requirement, never satisfy one.
      *
      * @return list<string>
      */
-    private static function parseScopeList(mixed $value): array
+    private static function parseGrantedScopes(mixed $value): array
     {
         if (is_array($value)) {
             $parts = array_filter($value, 'is_string');
-        } elseif (is_string($value) || is_int($value) || is_float($value)) {
-            $parts = preg_split('/\s+/', (string) $value) ?: [];
+        } elseif (is_string($value)) {
+            $parts = preg_split('/\s+/', $value) ?: [];
         } else {
             return [];
         }
