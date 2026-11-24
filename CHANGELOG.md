@@ -16,6 +16,8 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+## [2.0.3]
+
 ### Security
 
 - **`required_scope` is now enforced by exact scope match**
