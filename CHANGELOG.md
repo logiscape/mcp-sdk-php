@@ -25,6 +25,15 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   the upgrade. The support table in [SECURITY.md](SECURITY.md) is updated
   accordingly.
 
+### Fixed
+
+- `JwtTokenValidator` (RS256 with `jwksUri`) no longer re-fetches the JWKS
+  without end when a token's `kid` is not in the key set. The lookup runs
+  before the signature check, so any unauthenticated request could keep a
+  PHP worker fetching the JWKS until a limit stopped it. A `kid` missing
+  from a cached set now causes one refresh (key rotation still works); a
+  `kid` missing from a set fetched in the same call causes none.
+
 ## [2.0.2]
 
 ### Changed
