@@ -20,6 +20,15 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ### Security
 
+- **`JwtTokenValidator` no longer re-fetches the JWKS without end for an
+  unknown `kid`**
+  ([GHSA-c22h-r2qm-v786](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-c22h-r2qm-v786)).
+  With RS256 and `jwksUri`, a token whose `kid` was not in the key set made
+  the validator refresh the JWKS and retry indefinitely. The lookup runs
+  before the signature check, so any unauthenticated request could keep a
+  PHP worker fetching the JWKS until a limit stopped it. A `kid` missing
+  from a cached set now causes one refresh (key rotation still works); a
+  `kid` missing from a set fetched in the same call causes none.
 - **`required_scope` is now enforced by exact scope match**
   ([GHSA-378r-535v-xrp7](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-378r-535v-xrp7)).
   The HTTP server checked the token's `scope` claim with a substring
@@ -54,8 +63,10 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   if it parsed as expired. Ids must now match `[A-Za-z0-9_-]{1,128}` (the
   SDK issues 64-character hex ids); any other id is an unknown session.
 
-All three were reported by Mohammed Arief. Upgrading to this release is the
-fix; the `v1` line is end of life and will not be patched.
+GHSA-378r-535v-xrp7, GHSA-jgrx-28x5-cw94 and GHSA-fxwf-7gvm-jfhp were
+reported by Mohammed Arief, and GHSA-c22h-r2qm-v786 by Iefken. Upgrading to
+this release is the fix; the `v1` line is end of life and will not be
+patched.
 
 ### Fixed
 
@@ -73,15 +84,6 @@ fix; the `v1` line is end of life and will not be patched.
   supported, and the [v1 → v2 migration guide](docs/migration-v2.md) covers
   the upgrade. The support table in [SECURITY.md](SECURITY.md) is updated
   accordingly.
-
-### Fixed
-
-- `JwtTokenValidator` (RS256 with `jwksUri`) no longer re-fetches the JWKS
-  without end when a token's `kid` is not in the key set. The lookup runs
-  before the signature check, so any unauthenticated request could keep a
-  PHP worker fetching the JWKS until a limit stopped it. A `kid` missing
-  from a cached set now causes one refresh (key rotation still works); a
-  `kid` missing from a set fetched in the same call causes none.
 
 ## [2.0.2]
 
