@@ -436,6 +436,74 @@ final class JwtTokenValidatorTest extends TestCase
         $this->assertStringContainsString('Signature', $result->error);
     }
 
+    /**
+     * Test that an unsigned token whose kid is not in the JWKS costs one JWKS
+     * fetch. The key lookup runs before the signature check, so before the fix
+     * any client could make the validator re-fetch the JWKS without end.
+     */
+    public function testUnknownKidFetchesJwksOnce(): void
+    {
+        if (!function_exists('openssl_pkey_new')) {
+            $this->markTestSkipped('OpenSSL extension is not available.');
+        }
+        $privateKey = $this->generateRsaPrivateKey();
+        if ($privateKey === false) {
+            $this->markTestSkipped('Unable to generate RSA key pair on this system (OpenSSL config may be missing).');
+        }
+
+        CountingJwksStream::register($this->jwksJson($privateKey, 'key-1'));
+        try {
+            $validator = new JwtTokenValidator('', 'RS256', null, null, CountingJwksStream::SCHEME . '://jwks');
+            $token = $this->createRs256Token(['sub' => 'x'], $privateKey, 'unknown-kid');
+            $result = $validator->validate($token);
+
+            $this->assertFalse($result->valid);
+            $this->assertSame('Unable to obtain public key for RS256 verification', $result->error);
+            $this->assertSame(1, CountingJwksStream::$opens, 'unknown kid must not re-fetch the JWKS it just fetched');
+        } finally {
+            CountingJwksStream::unregister();
+        }
+    }
+
+    /**
+     * Test that a kid missing from a cached JWKS still triggers one refresh,
+     * so a key rotated in at the identity provider is picked up, and that an
+     * unknown kid on a cached set costs exactly one extra fetch.
+     */
+    public function testUnknownKidRefreshesCachedJwksOnce(): void
+    {
+        if (!function_exists('openssl_pkey_new')) {
+            $this->markTestSkipped('OpenSSL extension is not available.');
+        }
+        $oldKey = $this->generateRsaPrivateKey();
+        $newKey = $this->generateRsaPrivateKey();
+        if ($oldKey === false || $newKey === false) {
+            $this->markTestSkipped('Unable to generate RSA key pair on this system (OpenSSL config may be missing).');
+        }
+
+        CountingJwksStream::register($this->jwksJson($oldKey, 'old'));
+        try {
+            $validator = new JwtTokenValidator('', 'RS256', null, null, CountingJwksStream::SCHEME . '://jwks');
+
+            $first = $validator->validate($this->createRs256Token(['sub' => 'a'], $oldKey, 'old'));
+            $this->assertTrue($first->valid, 'token signed with the published key: ' . ($first->error ?? ''));
+            $this->assertSame(1, CountingJwksStream::$opens);
+
+            // The identity provider rotates its key; the validator still caches the old set.
+            CountingJwksStream::$body = $this->jwksJson($newKey, 'new');
+            $rotated = $validator->validate($this->createRs256Token(['sub' => 'b'], $newKey, 'new'));
+            $this->assertTrue($rotated->valid, 'rotated key must be found after one refresh: ' . ($rotated->error ?? ''));
+            $this->assertSame(2, CountingJwksStream::$opens);
+
+            // Unknown kid on the (now cached) set: one refresh, then give up.
+            $unknown = $validator->validate($this->createRs256Token(['sub' => 'c'], $newKey, 'nope'));
+            $this->assertFalse($unknown->valid);
+            $this->assertSame(3, CountingJwksStream::$opens);
+        } finally {
+            CountingJwksStream::unregister();
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Helper methods
     // -----------------------------------------------------------------------
@@ -465,16 +533,37 @@ final class JwtTokenValidatorTest extends TestCase
      *
      * @param array<string, mixed> $payload The JWT claims
      * @param \OpenSSLAsymmetricKey $privateKey The RSA private key
+     * @param string|null $kid Optional key ID for the header
      * @return string The encoded JWT
      */
-    private function createRs256Token(array $payload, \OpenSSLAsymmetricKey $privateKey): string
+    private function createRs256Token(array $payload, \OpenSSLAsymmetricKey $privateKey, ?string $kid = null): string
     {
         $header = ['alg' => 'RS256', 'typ' => 'JWT'];
+        if ($kid !== null) {
+            $header['kid'] = $kid;
+        }
         $encodedHeader = $this->base64UrlEncode(json_encode($header));
         $encodedPayload = $this->base64UrlEncode(json_encode($payload));
         $data = $encodedHeader . '.' . $encodedPayload;
         openssl_sign($data, $signature, $privateKey, OPENSSL_ALGO_SHA256);
         return $data . '.' . $this->base64UrlEncode($signature);
+    }
+
+    /**
+     * Build a one-key JWKS document for the public half of the given key.
+     */
+    private function jwksJson(\OpenSSLAsymmetricKey $privateKey, string $kid): string
+    {
+        $details = openssl_pkey_get_details($privateKey);
+        $this->assertNotFalse($details, 'Failed to get key details');
+        return (string) json_encode(['keys' => [[
+            'kty' => 'RSA',
+            'use' => 'sig',
+            'alg' => 'RS256',
+            'kid' => $kid,
+            'n' => $this->base64UrlEncode($details['rsa']['n']),
+            'e' => $this->base64UrlEncode($details['rsa']['e']),
+        ]]]);
     }
 
     /**

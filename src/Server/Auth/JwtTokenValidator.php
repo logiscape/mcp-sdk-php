@@ -177,6 +177,9 @@ class JwtTokenValidator implements TokenValidatorInterface
      */
     private function getKeyFromJwks(?string $kid): \OpenSSLAsymmetricKey|null
     {
+        // Decided before fetchJwks() fills the cache: only a cached set may be stale.
+        $fromCache = $this->jwksCache !== null && $this->jwksCacheTime !== null
+            && (time() - $this->jwksCacheTime) < $this->jwksCacheTtl;
         $jwks = $this->fetchJwks();
         if ($jwks === null || !isset($jwks['keys']) || !is_array($jwks['keys'])) {
             return null;
@@ -207,8 +210,9 @@ class JwtTokenValidator implements TokenValidatorInterface
         }
 
         if ($jwk === null) {
-            // If we didn't find a matching key and we have a kid, try refreshing the cache
-            if ($kid !== null && $this->jwksCache !== null) {
+            // Unknown kid on a cached set: the keys may have rotated, so refresh once.
+            // A set fetched in this call is not fetched again (the kid is not in it).
+            if ($kid !== null && $fromCache) {
                 $this->jwksCache = null;
                 $this->jwksCacheTime = null;
                 return $this->getKeyFromJwks($kid);
