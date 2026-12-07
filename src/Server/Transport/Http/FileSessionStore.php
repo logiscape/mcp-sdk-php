@@ -41,6 +41,13 @@ class FileSessionStore implements SessionStoreInterface
 
     public function load(string $sessionId): ?HttpSession
     {
+        // The id arrives straight from the client's Mcp-Session-Id header,
+        // before authorization; an id that cannot be a file name in the
+        // session directory is simply an unknown session.
+        if (!self::isSafeSessionId($sessionId)) {
+            return null;
+        }
+
         $path = $this->getPath($sessionId);
 
         // Open directly instead of is_file()-then-read: a concurrent
@@ -72,6 +79,12 @@ class FileSessionStore implements SessionStoreInterface
 
     public function save(HttpSession $session): void
     {
+        if (!self::isSafeSessionId($session->getId())) {
+            throw new \InvalidArgumentException(
+                'Session id contains characters that are not allowed in a session file name'
+            );
+        }
+
         $path = $this->getPath($session->getId());
         $json = json_encode($session->toArray());
 
@@ -98,6 +111,10 @@ class FileSessionStore implements SessionStoreInterface
 
     public function delete(string $sessionId): void
     {
+        if (!self::isSafeSessionId($sessionId)) {
+            return;
+        }
+
         $path = $this->getPath($sessionId);
         if (is_file($path)) {
             // Suppressed: a concurrent delete() may have won the race, and
@@ -105,6 +122,21 @@ class FileSessionStore implements SessionStoreInterface
             // holds the file open — the TTL sweep collects it later.
             @unlink($path);
         }
+    }
+
+    /**
+     * Whether a session id is safe to embed in a file name.
+     *
+     * The SDK issues 64-character hex ids; this also admits other common
+     * opaque formats (UUIDs, base64url) but rejects path separators, `.`
+     * and `:` — on Windows `..` segments are collapsed lexically even
+     * under a non-existent `session-…` prefix directory, and `:` selects
+     * an NTFS alternate data stream — so an id can never address a file
+     * outside the session directory.
+     */
+    private static function isSafeSessionId(string $sessionId): bool
+    {
+        return preg_match('/\A[A-Za-z0-9_-]{1,128}\z/', $sessionId) === 1;
     }
 
     private function getPath(string $sessionId): string

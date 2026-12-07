@@ -25,6 +25,7 @@ declare(strict_types=1);
 
 namespace Mcp\Client\Auth\Discovery;
 
+use Mcp\Client\Auth\HttpUrl;
 use Mcp\Client\Auth\OAuthException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -156,6 +157,18 @@ class MetadataDiscovery
     ): AuthorizationServerMetadata {
         $this->logger->debug("Discovering authorization server metadata for: {$issuerUrl}");
 
+        // An issuer identifier is an absolute URL (RFC 8414 §2; RFC 9728 §2
+        // for authorization_servers entries). Check it as given, before the
+        // URL builders below default a missing scheme to https — otherwise
+        // a scheme-relative `//host` would be fetched and then pass the
+        // normalized issuer comparison against the metadata's real issuer.
+        if (!HttpUrl::isHttp($issuerUrl)) {
+            throw OAuthException::discoveryValidationFailed(
+                $issuerUrl,
+                'Authorization server issuer must be an absolute http or https URL'
+            );
+        }
+
         $urlsToTry = $this->getAuthServerMetadataUrls($issuerUrl);
 
         $lastError = null;
@@ -169,6 +182,20 @@ class MetadataDiscovery
                     if ($requireIssuerMatch && !$this->validateIssuer($data['issuer'], $issuerUrl)) {
                         $this->logger->warning("Issuer mismatch: expected {$issuerUrl}, got {$data['issuer']}");
                         throw OAuthException::discoveryValidationFailed($issuerUrl, 'Issuer mismatch in metadata');
+                    }
+
+                    // Every endpoint is later fetched with cURL, and the
+                    // authorization endpoint is opened in the user's
+                    // browser; a non-HTTP(S) scheme would hand an
+                    // attacker-chosen URI to those handlers. Fail closed
+                    // rather than trying the next well-known location.
+                    $badField = $this->findNonHttpEndpoint($data);
+                    if ($badField !== null) {
+                        $this->logger->warning("Rejected authorization server metadata from {$url}: {$badField} is not an http(s) URL");
+                        throw OAuthException::discoveryValidationFailed(
+                            $issuerUrl,
+                            "{$badField} in authorization server metadata must be an absolute http or https URL"
+                        );
                     }
 
                     $metadata = AuthorizationServerMetadata::fromArray($data);
@@ -297,6 +324,12 @@ class MetadataDiscovery
         $originalScheme = $originalParsed['scheme'] ?? 'https';
 
         while ($redirectCount < self::MAX_REDIRECTS) {
+            // Metadata and challenge URLs come from the server being
+            // connected to; never let cURL act on file:, gopher:, etc.
+            if (!HttpUrl::isHttp($currentUrl)) {
+                throw new \RuntimeException('OAuth metadata URL must be an absolute http or https URL');
+            }
+
             $ch = curl_init($currentUrl);
             if ($ch === false) {
                 throw new \RuntimeException('Failed to initialize cURL');
@@ -304,6 +337,7 @@ class MetadataDiscovery
 
             // Disable automatic redirect following for security
             curl_setopt_array($ch, [
+                CURLOPT_PROTOCOLS => HttpUrl::CURL_PROTOCOLS,
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_TIMEOUT => (int) $this->timeout,
@@ -547,6 +581,33 @@ class MetadataDiscovery
         return isset($data['issuer'])
             && isset($data['authorization_endpoint'])
             && isset($data['token_endpoint']);
+    }
+
+    /**
+     * Find the first URL-valued Authorization Server Metadata field that is
+     * not an absolute http(s) URL.
+     *
+     * Required fields are always checked; optional endpoint fields only when
+     * present.
+     *
+     * @param array<string, mixed> $data The metadata to check
+     * @return string|null The offending field name, or null if all are valid
+     */
+    private function findNonHttpEndpoint(array $data): ?string
+    {
+        foreach (['issuer', 'authorization_endpoint', 'token_endpoint'] as $field) {
+            if (!HttpUrl::isHttp($data[$field] ?? null)) {
+                return $field;
+            }
+        }
+
+        foreach (['registration_endpoint', 'revocation_endpoint', 'introspection_endpoint'] as $field) {
+            if (isset($data[$field]) && !HttpUrl::isHttp($data[$field])) {
+                return $field;
+            }
+        }
+
+        return null;
     }
 
     /**

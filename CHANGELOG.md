@@ -16,6 +16,55 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+## [2.0.3]
+
+### Security
+
+- **`required_scope` is now enforced by exact scope match**
+  ([GHSA-378r-535v-xrp7](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-378r-535v-xrp7)).
+  The HTTP server checked the token's `scope` claim with a substring
+  search, so a token scoped `admin:read`, `readonly-admin`, `notadmin` or
+  `sysadmin` satisfied `required_scope: 'admin'`. Scopes are now compared as
+  whole space-delimited tokens (array-valued `scope` claims are also
+  accepted), and a `required_scope` listing several space-separated scopes
+  — or given as an array of strings — requires all of them. Any other
+  `required_scope` value (for example `true`, a number, or an array with a
+  non-string entry) is now rejected with an `InvalidArgumentException` when
+  the transport is configured, instead of being interpreted as a substring.
+- **The OAuth client only follows and opens `http`/`https` URLs**
+  ([GHSA-jgrx-28x5-cw94](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-jgrx-28x5-cw94)).
+  Authorization-server metadata from a malicious MCP server or
+  authorization server could set `authorization_endpoint` to an `ssh:`,
+  `smb:`, `file:` or custom-scheme URI, which `LoopbackCallbackHandler`
+  handed to `open`/`xdg-open`, launching that scheme's handler. Discovery
+  now requires the authorization-server issuer to be an absolute http(s)
+  URL before deriving any metadata URL from it, and rejects metadata whose
+  `issuer`, `authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`, `revocation_endpoint` or
+  `introspection_endpoint` is not an absolute http(s) URL; the metadata
+  fetcher refuses non-http(s) URLs (including server-supplied
+  `resource_metadata` and `authorization_servers` locations); both callback
+  handlers refuse a non-http(s) authorization URL; and every OAuth cURL
+  request is restricted to the HTTP and HTTPS protocols.
+- **`FileSessionStore` rejects session ids that are not safe file names**
+  ([GHSA-fxwf-7gvm-jfhp](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-fxwf-7gvm-jfhp)).
+  The raw `Mcp-Session-Id` header was embedded in the session file path
+  before authorization; on Windows, an unauthenticated request could load a
+  `*.json` file outside the session directory as a session and delete it
+  if it parsed as expired. Ids must now match `[A-Za-z0-9_-]{1,128}` (the
+  SDK issues 64-character hex ids); any other id is an unknown session.
+
+All three were reported by Mohammed Arief. Upgrading to this release is the
+fix; the `v1` line is end of life and will not be patched.
+
+### Fixed
+
+- `LoopbackCallbackHandler` now opens the browser on Windows. It ran
+  `start "<url>"`, which treats the quoted URL as a console window title,
+  and `escapeshellarg()` replaced every `%` and `!` with a space; the URL
+  is now passed unmodified to `rundll32 url.dll,FileProtocolHandler`
+  without a shell.
+
 ### Changed
 
 - The `v1` line (`1.x` branch, final release `v1.7.5`) has reached end of

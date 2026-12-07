@@ -2166,10 +2166,26 @@ class HttpServerTransport implements Transport
         // Optional: Check for required scope if configured
         // By default, scope checking is disabled. The audience (aud) claim validation
         // already ensures the token was issued for this specific API.
-        $requiredScope = $this->config->get('required_scope');
-        if ($requiredScope !== null && $requiredScope !== '' && $requiredScope !== false) {
-            $tokenScope = $result->claims['scope'] ?? '';
-            if (strpos((string)$tokenScope, (string)$requiredScope) === false) {
+        //
+        // Scopes are compared as whole tokens (RFC 6749 §3.3): the token's
+        // `scope` claim is a space-delimited list (RFC 9068 §2.2.3), or an
+        // array of strings from some issuers, and every configured scope must
+        // appear in it exactly. A substring test would let `admin:read`,
+        // `sysadmin` or `notadmin` satisfy a requirement for `admin`.
+        try {
+            $requiredScopes = Config::parseRequiredScope($this->config->get('required_scope'));
+        } catch (\InvalidArgumentException $e) {
+            // Config rejects malformed values up front; fail closed if one
+            // slipped in anyway rather than treat it as "no requirement".
+            return HttpMessage::createJsonResponse([
+                'error' => 'server_error',
+                'error_description' => 'Invalid required_scope configuration',
+            ], 500);
+        }
+        if ($requiredScopes !== []) {
+            $grantedScopes = self::parseGrantedScopes($result->claims['scope'] ?? null);
+            if (array_diff($requiredScopes, $grantedScopes) !== []) {
+                $requiredScope = implode(' ', $requiredScopes);
                 return HttpMessage::createJsonResponse([
                     'error' => 'insufficient_scope',
                     'error_description' => "Token missing required scope: {$requiredScope}",
@@ -2182,6 +2198,35 @@ class HttpServerTransport implements Transport
         // Store the validated claims in the session for later use
         $session->setMetadata('oauth_claims', $result->claims);
         return null;
+    }
+
+    /**
+     * Normalize a token's `scope` claim into the list of granted scopes.
+     *
+     * Accepts the space-delimited string form (RFC 9068) or an array of
+     * strings. Any other shape grants nothing, so a malformed claim can
+     * only fail a scope requirement, never satisfy one.
+     *
+     * @return list<string>
+     */
+    private static function parseGrantedScopes(mixed $value): array
+    {
+        if (is_array($value)) {
+            $parts = array_filter($value, 'is_string');
+        } elseif (is_string($value)) {
+            $parts = preg_split('/\s+/', $value) ?: [];
+        } else {
+            return [];
+        }
+
+        $scopes = [];
+        foreach ($parts as $part) {
+            $part = trim($part);
+            if ($part !== '') {
+                $scopes[] = $part;
+            }
+        }
+        return array_values(array_unique($scopes));
     }
 
     /**

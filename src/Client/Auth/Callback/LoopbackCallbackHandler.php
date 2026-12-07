@@ -25,6 +25,7 @@ declare(strict_types=1);
 
 namespace Mcp\Client\Auth\Callback;
 
+use Mcp\Client\Auth\HttpUrl;
 use Mcp\Client\Auth\OAuthException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -94,6 +95,15 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
      */
     public function authorize(string $authUrl, string $state): AuthorizationCallbackResult
     {
+        // The authorization URL is built from server-supplied metadata and
+        // is about to be opened by the OS URL handler (or shown to the user
+        // to open). Refuse anything but http(s) before doing either.
+        if (!HttpUrl::isHttp($authUrl)) {
+            throw OAuthException::authorizationFailed(
+                'Refusing to open an authorization URL that is not an absolute http or https URL'
+            );
+        }
+
         // Create socket server
         $socket = $this->createServer();
         $actualPort = $this->getSocketPort($socket);
@@ -256,23 +266,56 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
      */
     private function openBrowser(string $url): bool
     {
-        // Escape the URL for shell commands
-        $escapedUrl = escapeshellarg($url);
-
-        // Try different methods based on OS
-        if (PHP_OS_FAMILY === 'Windows') {
-            // Windows
-            $result = pclose(popen("start {$escapedUrl}", 'r'));
-            return $result !== false;
-        } elseif (PHP_OS_FAMILY === 'Darwin') {
-            // macOS
-            exec("open {$escapedUrl} > /dev/null 2>&1 &", $output, $result);
-            return $result === 0;
-        } else {
-            // Linux and others
-            exec("xdg-open {$escapedUrl} > /dev/null 2>&1 &", $output, $result);
-            return $result === 0;
+        // Backstop: the OS URL handler dispatches any scheme to its
+        // registered application, so only ever pass it an http(s) URL.
+        if (!HttpUrl::isHttp($url)) {
+            return false;
         }
+
+        $command = self::browserCommand($url, PHP_OS_FAMILY);
+
+        if (is_array($command)) {
+            $nul = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+            $process = @proc_open(
+                $command,
+                [['file', $nul, 'r'], ['file', $nul, 'w'], ['file', $nul, 'w']],
+                $pipes
+            );
+            if (!is_resource($process)) {
+                return false;
+            }
+            proc_close($process);
+            return true;
+        }
+
+        exec($command, $output, $result);
+        return $result === 0;
+    }
+
+    /**
+     * Build the command that opens $url in the default browser.
+     *
+     * Windows gets an argument vector run without a shell: under cmd.exe,
+     * escapeshellarg() replaces `%` and `!` with spaces (corrupting every
+     * percent-encoded query parameter), and `start "<url>"` treats the
+     * quoted URL as the window title and opens nothing.
+     * `rundll32 url.dll,FileProtocolHandler` hands the URL to the default
+     * browser via ShellExecute. macOS and Linux use POSIX single-quote
+     * escaping, which is lossless, and background the opener.
+     *
+     * @return list<string>|string Argument vector for proc_open(), or a shell command for exec()
+     */
+    private static function browserCommand(string $url, string $osFamily): array|string
+    {
+        if ($osFamily === 'Windows') {
+            return ['rundll32', 'url.dll,FileProtocolHandler', $url];
+        }
+
+        $escapedUrl = escapeshellarg($url);
+        if ($osFamily === 'Darwin') {
+            return "open {$escapedUrl} > /dev/null 2>&1 &";
+        }
+        return "xdg-open {$escapedUrl} > /dev/null 2>&1 &";
     }
 
     /**
