@@ -1,6 +1,7 @@
 // MCP Web Client — entry point. Wires modules onto a shared app instance.
 
 import { api, ApiError } from './api.js';
+import { isWebUrl } from './url.js';
 import { registerConnection } from './connection.js';
 import { registerCapabilities } from './capabilities.js';
 import { registerCompletions } from './completions.js';
@@ -85,6 +86,12 @@ class App {
     if (!(err instanceof ApiError) || err.code !== 'oauth_required') return false;
     const authUrl = err.payload?.oauth?.authUrl;
     if (!authUrl) return false;
+    // The URL comes from the MCP server's OAuth metadata. Only follow web
+    // URLs: a javascript: or data: URL would run script in this page.
+    if (!isWebUrl(authUrl)) {
+      this.notify('Refusing to open an authorization URL that is not http(s)', 'error');
+      return false;
+    }
     this.notify('Authorization required — redirecting...', 'warn');
     window.location.href = authUrl;
     return true;
