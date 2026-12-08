@@ -67,6 +67,25 @@ final class BootstrapCrossSiteTest extends TestCase
             'no Sec-Fetch-Site, Origin but no Host' => [[
                 'HTTP_ORIGIN' => 'http://127.0.0.1:8080',
             ]],
+            'no Sec-Fetch-Site, http Origin to an https web client' => [[
+                'HTTPS' => 'on',
+                'HTTP_HOST' => 'dev.example.com',
+                'HTTP_ORIGIN' => 'http://dev.example.com',
+            ]],
+            'no Sec-Fetch-Site, http Origin behind a TLS proxy' => [[
+                'HTTP_X_FORWARDED_PROTO' => 'https',
+                'HTTP_HOST' => 'dev.example.com',
+                'HTTP_ORIGIN' => 'http://dev.example.com',
+            ]],
+            'no Sec-Fetch-Site, https Origin to an http web client' => [[
+                'HTTP_HOST' => 'dev.example.com',
+                'HTTP_ORIGIN' => 'https://dev.example.com',
+            ]],
+            'no Sec-Fetch-Site, HTTPS=off and https Origin' => [[
+                'HTTPS' => 'off',
+                'HTTP_HOST' => 'dev.example.com',
+                'HTTP_ORIGIN' => 'https://dev.example.com',
+            ]],
         ];
     }
 
@@ -92,11 +111,27 @@ final class BootstrapCrossSiteTest extends TestCase
             ]],
             'no headers at all' => [[]],
             'older browser, Origin matches Host' => [[
+                'HTTPS' => 'on',
                 'HTTP_HOST' => 'dev.example.com:8443',
                 'HTTP_ORIGIN' => 'https://dev.example.com:8443',
             ]],
             'older browser, case and default port differ' => [[
+                'HTTPS' => 'on',
                 'HTTP_HOST' => 'Dev.Example.com:443',
+                'HTTP_ORIGIN' => 'https://dev.example.com',
+            ]],
+            'older browser, plain http web client' => [[
+                'HTTP_HOST' => '127.0.0.1:8080',
+                'HTTP_ORIGIN' => 'http://127.0.0.1:8080',
+            ]],
+            'older browser, TLS proxy sets X-Forwarded-Proto' => [[
+                'HTTP_X_FORWARDED_PROTO' => 'https',
+                'HTTP_HOST' => 'dev.example.com',
+                'HTTP_ORIGIN' => 'https://dev.example.com',
+            ]],
+            'older browser, X-Forwarded-Proto lists several hops' => [[
+                'HTTP_X_FORWARDED_PROTO' => 'HTTPS, http',
+                'HTTP_HOST' => 'dev.example.com',
                 'HTTP_ORIGIN' => 'https://dev.example.com',
             ]],
             'same-origin with a non-JSON Content-Type (unchanged)' => [[

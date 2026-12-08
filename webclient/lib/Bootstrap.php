@@ -257,7 +257,9 @@ final class Bootstrap
      * - Sec-Fetch-Site is set by the browser itself (page script cannot change
      *   it): only "same-origin" and "none" (typed URL, bookmark) are accepted.
      * - Browsers without Sec-Fetch-Site still send Origin on a cross-origin
-     *   POST: it must then name the same host and port as the Host header.
+     *   POST: it must then name the scheme the request arrived on and the
+     *   same host and port as the Host header. Without the scheme check, a
+     *   page on http://host could post to the web client at https://host.
      * - Requests with neither header (curl, scripts) are not browser requests
      *   and are accepted as before.
      *
@@ -279,10 +281,33 @@ final class Bootstrap
             return null;
         }
         $host = strtolower(trim((string)($server['HTTP_HOST'] ?? '')));
-        if ($host === '' || self::originAuthority($origin) !== self::stripDefaultPort($host, $origin)) {
+        $originScheme = strtolower((string)parse_url($origin, PHP_URL_SCHEME));
+        if ($host === ''
+            || $originScheme !== self::requestScheme($server)
+            || self::originAuthority($origin) !== self::stripDefaultPort($host, $origin)
+        ) {
             return 'Cross-origin request refused';
         }
         return null;
+    }
+
+    /**
+     * Scheme the browser used to reach this endpoint: "https" when PHP saw TLS,
+     * or when a TLS-terminating proxy says so in X-Forwarded-Proto; otherwise
+     * "http". A page on another site cannot add X-Forwarded-Proto to its
+     * request without a CORS preflight, so it cannot use the header to pass
+     * the Origin check.
+     *
+     * @param array<string, mixed> $server
+     */
+    private static function requestScheme(array $server): string
+    {
+        $https = strtolower(trim((string)($server['HTTPS'] ?? '')));
+        if ($https !== '' && $https !== 'off') {
+            return 'https';
+        }
+        $forwarded = explode(',', (string)($server['HTTP_X_FORWARDED_PROTO'] ?? ''));
+        return strtolower(trim($forwarded[0])) === 'https' ? 'https' : 'http';
     }
 
     /**
