@@ -1,6 +1,7 @@
 // MCP Web Client — renderers for MCP response shapes.
 
 import { buildSchemaForm } from './forms.js';
+import { isWebUrl } from './url.js';
 
 export function renderToolResult(container, result, elicitations = []) {
   container.innerHTML = '';
@@ -191,7 +192,9 @@ export function renderElicitationCard(event) {
   message.textContent = event.message ?? '';
   card.appendChild(message);
 
-  if (event.mode === 'url' && event.url) {
+  // Only link web URLs: the URL comes from the MCP server, and a javascript:
+  // href would run script in the web client's page when clicked.
+  if (event.mode === 'url' && event.url && isWebUrl(event.url)) {
     const link = document.createElement('a');
     link.href = event.url;
     link.target = '_blank';

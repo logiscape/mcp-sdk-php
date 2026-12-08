@@ -521,7 +521,7 @@ class OAuthClient implements OAuthClientInterface
             $authParams['scope'] = implode(' ', $scopes);
         }
 
-        $authUrl = $authServerMetadata->authorizationEndpoint . '?' . http_build_query($authParams);
+        $authUrl = $this->buildAuthorizationUrl($authServerMetadata, $authParams);
 
         $this->logger->debug('Built authorization URL for web flow', [
             'authorization_endpoint' => $authServerMetadata->authorizationEndpoint,
@@ -1461,6 +1461,36 @@ class OAuthClient implements OAuthClientInterface
     }
 
     /**
+     * Build the authorization URL from the server's authorization_endpoint.
+     *
+     * The endpoint comes from authorization server metadata, which the remote
+     * MCP server (or the authorization server it names) controls. Callback
+     * handlers pass the URL to the OS launcher (LoopbackCallbackHandler) or to
+     * a browser redirect (the web client), where a javascript:, data:, file:
+     * or custom-scheme URL would run script or open a local handler instead of
+     * a login page. Only absolute http and https endpoints are accepted.
+     *
+     * @param AuthorizationServerMetadata $asMetadata The AS metadata in use
+     * @param array<string, mixed> $authParams Authorization request parameters
+     * @return string The authorization URL (endpoint + '?' + query)
+     * @throws OAuthException If authorization_endpoint is not an absolute http(s) URL
+     */
+    private function buildAuthorizationUrl(
+        AuthorizationServerMetadata $asMetadata,
+        array $authParams
+    ): string {
+        $endpoint = $asMetadata->authorizationEndpoint;
+        if (!HttpUrl::isHttp($endpoint)) {
+            throw OAuthException::discoveryValidationFailed(
+                $asMetadata->issuer,
+                'authorization_endpoint must be an absolute http or https URL'
+            );
+        }
+
+        return $endpoint . '?' . http_build_query($authParams);
+    }
+
+    /**
      * Perform the OAuth authorization code flow.
      *
      * @param string $resourceUrl The protected resource URL
@@ -1506,7 +1536,7 @@ class OAuthClient implements OAuthClientInterface
             $authParams['scope'] = implode(' ', $scopes);
         }
 
-        $authUrl = $asMetadata->authorizationEndpoint . '?' . http_build_query($authParams);
+        $authUrl = $this->buildAuthorizationUrl($asMetadata, $authParams);
 
         $this->logger->debug('Starting authorization flow', [
             'authorization_endpoint' => $asMetadata->authorizationEndpoint,
