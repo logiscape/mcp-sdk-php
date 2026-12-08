@@ -16,6 +16,36 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+## [2.0.4]
+
+### Security
+
+- **The web client refuses cross-site browser requests, and no longer follows
+  or links non-web URLs from an MCP server**
+  ([GHSA-7j7g-rmhv-mp4w](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-7j7g-rmhv-mp4w)).
+  - Any web page the developer visited while the web client (`webclient/`)
+    was running could make their browser POST to `api/connect.php` and start
+    a stdio command of its choosing as the PHP user: a `text/plain` request
+    needs no CORS preflight, and no session was required. The JSON endpoints
+    (`api/connect.php`, `api/execute.php`, `api/complete.php`) now answer
+    `403` to a browser request sent on behalf of another site
+    (`Sec-Fetch-Site` other than `same-origin` or `none`, or, for browsers
+    without it, an `Origin` whose scheme, host or port differs from the
+    request's; the scheme honours `X-Forwarded-Proto` from a TLS-terminating
+    proxy). The web client's own pages and non-browser clients, which send
+    neither header, are unaffected.
+  - A malicious MCP server could set its `authorization_endpoint` to a
+    `javascript:` URL, which the web client navigated to, running script in
+    its page. 2.0.3 already rejects such metadata during discovery
+    ([GHSA-jgrx-28x5-cw94](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-jgrx-28x5-cw94));
+    `OAuthClient` now also refuses to build an authorization URL from an
+    `authorization_endpoint` that is not an absolute http(s) URL, throwing an
+    `OAuthException` before any callback handler sees it, and the web client
+    only navigates to, or links, `http`/`https` URLs from a server (the OAuth
+    redirect and the URL-mode elicitation link).
+
+Reported, with fixes, by Iefken.
+
 ## [2.0.3]
 
 ### Security
