@@ -222,6 +222,12 @@ final class Bootstrap
      */
     public static function jsonBody(): array
     {
+        // Every endpoint that acts on a request body goes through here, so this
+        // is the one place to refuse requests a browser sent for another site.
+        $refusal = self::crossSiteRefusal($_SERVER);
+        if ($refusal !== null) {
+            self::json(['success' => false, 'error' => $refusal], 403);
+        }
         $raw = file_get_contents('php://input');
         if ($raw === false || $raw === '') {
             self::json(['success' => false, 'error' => 'Missing request body'], 400);
@@ -236,6 +242,78 @@ final class Bootstrap
         }
         /** @var array<string, mixed> $decoded */
         return $decoded;
+    }
+
+    /**
+     * Decide whether a request was sent by a browser on behalf of another site.
+     *
+     * connect.php starts the stdio command named in the request body, and the
+     * other endpoints act on the active MCP session. A page on any other site
+     * can make the developer's browser POST to them: a form or a no-cors
+     * fetch() with a text/plain body needs no CORS preflight, and the response
+     * does not have to be readable for the command to run. So browser requests
+     * must come from the webclient's own pages.
+     *
+     * - Sec-Fetch-Site is set by the browser itself (page script cannot change
+     *   it): only "same-origin" and "none" (typed URL, bookmark) are accepted.
+     * - Browsers without Sec-Fetch-Site still send Origin on a cross-origin
+     *   POST: it must then name the same host and port as the Host header.
+     * - Requests with neither header (curl, scripts) are not browser requests
+     *   and are accepted as before.
+     *
+     * @param array<string, mixed> $server Usually $_SERVER.
+     * @return string|null Reason to refuse the request, or null to accept it.
+     */
+    public static function crossSiteRefusal(array $server): ?string
+    {
+        $fetchSite = strtolower(trim((string)($server['HTTP_SEC_FETCH_SITE'] ?? '')));
+        if ($fetchSite !== '') {
+            if ($fetchSite === 'same-origin' || $fetchSite === 'none') {
+                return null;
+            }
+            return 'Cross-site request refused';
+        }
+
+        $origin = trim((string)($server['HTTP_ORIGIN'] ?? ''));
+        if ($origin === '') {
+            return null;
+        }
+        $host = strtolower(trim((string)($server['HTTP_HOST'] ?? '')));
+        if ($host === '' || self::originAuthority($origin) !== self::stripDefaultPort($host, $origin)) {
+            return 'Cross-origin request refused';
+        }
+        return null;
+    }
+
+    /**
+     * "host[:port]" of an Origin header value, lower-cased, default port
+     * dropped. "null" and anything unparsable give '' (never equal to a Host).
+     */
+    private static function originAuthority(string $origin): string
+    {
+        $parts = parse_url($origin);
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+            return '';
+        }
+        $authority = strtolower($parts['host']);
+        if (isset($parts['port'])) {
+            $authority .= ':' . $parts['port'];
+        }
+        return self::stripDefaultPort($authority, $origin);
+    }
+
+    /**
+     * Drop ":80" for an http origin and ":443" for an https origin, so
+     * "Host: example.com:443" and "Origin: https://example.com" compare equal.
+     */
+    private static function stripDefaultPort(string $authority, string $origin): string
+    {
+        $scheme = strtolower((string)parse_url($origin, PHP_URL_SCHEME));
+        $defaultPort = $scheme === 'https' ? ':443' : ($scheme === 'http' ? ':80' : null);
+        if ($defaultPort !== null && str_ends_with($authority, $defaultPort)) {
+            return substr($authority, 0, -strlen($defaultPort));
+        }
+        return $authority;
     }
 
     /**
