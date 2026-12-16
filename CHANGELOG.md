@@ -29,7 +29,10 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   request, with its `id` when it has one) and the server reads on.
   `StdioServerTransport::readMessage()` used to throw `McpError`, which
   nothing in the stdio session loop caught, so one bad line from the
-  client ended the server. Blank lines are skipped.
+  client ended the server. Blank lines are skipped. An `id` that is not a
+  string or an integer (`null`, a float, an array) and a `method` that is
+  not a string are also answered with `-32600`; they used to end the
+  server with a `TypeError` from `RequestId` or `JSONRPCRequest`.
 
 ## [2.0.4]
 

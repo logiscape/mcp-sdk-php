@@ -272,6 +272,25 @@ class StdioServerTransport implements Transport {
         $hasResult = array_key_exists('result', $data);
         $hasError = array_key_exists('error', $data);
 
+        // RequestId takes only a string or an integer, and the message classes
+        // a string method; other types would end the server with a TypeError
+        if ($hasId && !is_string($data['id']) && !is_int($data['id'])) {
+            throw new McpError(
+                new TypesErrorData(
+                    code: -32600,
+                    message: 'Invalid Request: id must be a string or an integer'
+                )
+            );
+        }
+        if ($hasMethod && !is_string($data['method'])) {
+            throw new McpError(
+                new TypesErrorData(
+                    code: -32600,
+                    message: 'Invalid Request: method must be a string'
+                )
+            );
+        }
+
         // Initialize a RequestId if present
         $id = null;
         if ($hasId) {

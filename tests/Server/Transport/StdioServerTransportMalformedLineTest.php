@@ -60,6 +60,41 @@ final class StdioServerTransportMalformedLineTest extends TestCase
         $this->assertSame(-32600, $responses[0]['error']['code']);
     }
 
+    /**
+     * @return iterable<string, array{string, int|string|null}>
+     */
+    public static function invalidIdOrMethodProvider(): iterable
+    {
+        yield 'null id' => ['{"jsonrpc":"2.0","id":null,"method":"ping"}', null];
+        yield 'float id' => ['{"jsonrpc":"2.0","id":1.5,"method":"ping"}', null];
+        yield 'array id' => ['{"jsonrpc":"2.0","id":[1],"method":"ping"}', null];
+        yield 'boolean id' => ['{"jsonrpc":"2.0","id":true,"method":"ping"}', null];
+        yield 'float id of a response' => ['{"jsonrpc":"2.0","id":1.5,"result":{}}', null];
+        yield 'integer method' => ['{"jsonrpc":"2.0","id":9,"method":42}', 9];
+        yield 'array method of a notification' => ['{"jsonrpc":"2.0","method":["ping"]}', null];
+    }
+
+    /**
+     * new RequestId() and JSONRPCRequest only take a string or integer id and
+     * a string method, so these lines ended the server with a TypeError.
+     *
+     * @dataProvider invalidIdOrMethodProvider
+     */
+    public function testIdThatIsNotAStringOrIntegerOrMethodThatIsNotAStringIsAnInvalidRequest(string $line, int|string|null $expectedId): void
+    {
+        [$transport, $stdout] = $this->transportReading(
+            $line . "\n" . '{"jsonrpc":"2.0","id":10,"method":"ping"}' . "\n"
+        );
+
+        $this->assertNull($transport->readMessage());
+        $this->assertInstanceOf(JSONRPCRequest::class, $transport->readMessage()?->message);
+
+        $responses = $this->writtenMessages($stdout);
+        $this->assertCount(1, $responses);
+        $this->assertSame($expectedId, $responses[0]['id']);
+        $this->assertSame(-32600, $responses[0]['error']['code']);
+    }
+
     public function testBlankLineIsSkippedWithoutAnswer(): void
     {
         [$transport, $stdout] = $this->transportReading("\n" . '{"jsonrpc":"2.0","id":1,"method":"ping"}' . "\n");
