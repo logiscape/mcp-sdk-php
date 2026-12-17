@@ -18,6 +18,18 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ### Fixed
 
+- Client: the stdio transport now receives a server message that arrives
+  in several reads. It reads the server's stdout without blocking, so
+  `fgets()` also returns the part of a line that has arrived so far;
+  `receive()` dropped that part between calls and decoded whatever ended
+  with `}` or `]`, so a large response (a tool result of 500 KB or more in
+  a local run) failed with a `JsonException`. Messages are now split on
+  the newline, as the stdio transport defines them.
+- Client: a stdio server line that is JSON but not an object (`null`,
+  `42`), an `id` that is not a string or an integer, a `method` that is
+  not a string, and a response or error without an `id` are now refused
+  with an `InvalidArgumentException` from `receive()`. They ended the
+  client with a `TypeError`.
 - Server: `StdioServerTransport` now waits for the newline of a message
   that arrives in several reads. stdin is non-blocking, so `fgets()`
   returns whatever has arrived; a message larger than the pipe buffer
