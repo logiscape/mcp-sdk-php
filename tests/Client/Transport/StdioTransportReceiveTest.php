@@ -97,6 +97,13 @@ final class StdioTransportReceiveTest extends TestCase
         yield 'array method of a notification' => ['{"jsonrpc":"2.0","method":["ping"]}'];
         yield 'response without id' => ['{"jsonrpc":"2.0","result":{}}'];
         yield 'error with null id' => ['{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}'];
+        // Fields of the wrong type that reach a typed constructor
+        yield 'error that is not an object' => ['{"jsonrpc":"2.0","id":1,"error":"Oops"}'];
+        yield 'empty error object' => ['{"jsonrpc":"2.0","id":1,"error":{}}'];
+        yield 'error with a string code' => ['{"jsonrpc":"2.0","id":1,"error":{"code":"bad","message":"Oops"}}'];
+        yield 'notification with string params' => ['{"jsonrpc":"2.0","method":"notifications/message","params":"x"}'];
+        yield 'request with string params' => ['{"jsonrpc":"2.0","id":2,"method":"ping","params":"x"}'];
+        yield 'request with boolean params' => ['{"jsonrpc":"2.0","id":2,"method":"ping","params":true}'];
     }
 
     /**

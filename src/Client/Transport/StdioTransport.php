@@ -169,6 +169,17 @@ class StdioTransport {
                         } catch (InvalidArgumentException $e) {
                             $this->logger->error('Invalid JsonRpcMessage: ' . $e->getMessage());
                             return $e;
+                        } catch (\TypeError | \ValueError $e) {
+                            // A field of the wrong type (for example a string error
+                            // object or string params) reached a typed
+                            // constructor. Report it like any other invalid message
+                            // instead of letting the Error end the client.
+                            $this->logger->error('Invalid JsonRpcMessage: ' . $e->getMessage());
+                            return new InvalidArgumentException(
+                                'Invalid JSON-RPC message: a field has the wrong type.',
+                                0,
+                                $e
+                            );
                         }
                     }
                 }
@@ -260,6 +271,14 @@ class StdioTransport {
                 if (array_key_exists('error', $data)) {
                     // error response
                     $errorData = $data['error'];
+                    if (!is_array($errorData)
+                        || !is_int($errorData['code'] ?? null)
+                        || !is_string($errorData['message'] ?? null)
+                    ) {
+                        throw new InvalidArgumentException(
+                            'Invalid JSON-RPC error: expected an object with an integer code and a string message.'
+                        );
+                    }
                     return new JsonRpcMessage(new JSONRPCError(
                         jsonrpc: '2.0',
                         id: new RequestId($data['id']),

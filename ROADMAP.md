@@ -93,6 +93,48 @@ the v2 development record.
 We expect the stable and draft conformance tools to merge upstream,
 and will reassess conformance testing in the SDK when that happens.
 
+## Next: v2.1 protocol strictness and hardening
+
+Fixes that change observable behavior for some peers or deployments, and
+so wait for a minor release under the versioning policy rather than a
+`v2.0.X` patch. Each lands with tests and a CHANGELOG entry that names the
+behavior change.
+
+- **Error responses whose request id cannot be determined.** JSON-RPC 2.0
+  answers such an error (for example a parse error) with `"id": null`; the
+  MCP schema allows omitting `id` from `2025-11-25` on, never allows
+  `null`, and up to `2025-06-18` requires `id` — so no single form is valid
+  for every revision. Today the stdio server sends `"id": null`, the HTTP
+  transport answers a JSON parse error with a plain HTTP 400 body that is
+  not a JSON-RPC message, and the stdio client refuses an error response
+  without an `id`. The work settles one rule across both transports,
+  makes the HTTP parse-error reply a JSON-RPC error, and lets the client
+  accept an error with no `id` as an uncorrelated error — which makes
+  `JSONRPCError::$id` nullable, a change to the public types.
+- **Strict `params` shape.** The schema requires `params`, when present,
+  to be an object. The stdio client now refuses a string, number or
+  boolean, but still accepts an array or `null` (PHP's associative JSON
+  decoding does not distinguish `[]` from `{}`), and the stdio server
+  treats scalar `params` as absent. The work validates the object shape on
+  both sides and answers a request whose `params` is not an object with
+  `-32600` (not a valid request object); method-specific parameter errors
+  keep `-32602`.
+- **HTTPS for OAuth endpoints.** The MCP authorization spec (following
+  OAuth 2.1) requires every authorization-server endpoint to be served
+  over HTTPS; only redirect URIs may use `http` on `localhost`. The client
+  accepts `http` authorization-server and metadata endpoints today. The
+  work requires `https` for them while keeping `http` loopback redirect
+  URIs. One open design point: the official conformance suite and local
+  development run authorization servers on `http://localhost`, so the
+  rollout needs an explicit opt-in for such testing setups rather than a
+  silent exception.
+- **A `Host` allowlist for the reference web client** (`webclient/`), as a
+  DNS-rebinding defense for local use, alongside the cross-site checks it
+  gained in `v2.0.4`.
+- **Leave `webclient/` out of the Composer package** (`export-ignore`). It
+  is a reference application rather than library code; projects that use
+  it would take it from the repository.
+
 ## Post-v2: embedding and web-integration batteries
 
 The v2 work proved the SDK's integration seams end to end — the

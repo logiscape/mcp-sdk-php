@@ -27,24 +27,46 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   the newline, as the stdio transport defines them.
 - Client: a stdio server line that is JSON but not an object (`null`,
   `42`), an `id` that is not a string or an integer, a `method` that is
-  not a string, and a response or error without an `id` are now refused
-  with an `InvalidArgumentException` from `receive()`. They ended the
-  client with a `TypeError`.
+  not a string, a response or error without an `id`, an `error` that is
+  not an object with an integer `code` and a string `message`, and
+  `params` that is a string, number or boolean are now refused with an
+  `InvalidArgumentException` from `receive()`. They ended the client with
+  a `TypeError`.
 - Server: `StdioServerTransport` now waits for the newline of a message
   that arrives in several reads. stdin is non-blocking, so `fgets()`
   returns whatever has arrived; a message larger than the pipe buffer
   (for example a tool call with a large argument) was decoded in parts,
   and the parse error of the first part ended the server process. A last
   message without a trailing newline is still read at EOF.
-- Server: a line on stdin that is not a JSON-RPC message is answered with
-  a JSON-RPC error (`-32700` for invalid JSON, `-32600` for an invalid
-  request, with its `id` when it has one) and the server reads on.
-  `StdioServerTransport::readMessage()` used to throw `McpError`, which
-  nothing in the stdio session loop caught, so one bad line from the
-  client ended the server. Blank lines are skipped. An `id` that is not a
-  string or an integer (`null`, a float, an array) and a `method` that is
-  not a string are also answered with `-32600`; they used to end the
-  server with a `TypeError` from `RequestId` or `JSONRPCRequest`.
+- Server: a line on stdin that is not a valid JSON-RPC message no longer
+  ends the server; it reads on. `StdioServerTransport::readMessage()` used
+  to throw `McpError` or a `TypeError`, which nothing in the stdio session
+  loop caught, so one bad line from the client ended the server. An
+  invalid request is answered with a JSON-RPC error: `-32700` when the
+  line is not JSON, otherwise `-32600` with the request's `id` when it has
+  one. That covers an `id` that is not a string or an integer, a `method`
+  that is not a string or is empty, and a field of the wrong type such as
+  a non-object `_meta`; valid JSON that failed validation used to get
+  `-32700`. A response or notification that is invalid (for example an
+  error with a `null` id or a string `code`) is dropped without an
+  answer, as JSON-RPC never answers either. Blank lines are skipped.
+- Client: `LoopbackCallbackHandler` with an auto-selected port (the
+  default) now puts its port in the authorization URL. `OAuthClient`
+  encodes the `{PORT}` placeholder of the redirect URI as `%7BPORT%7D`,
+  which the handler did not match, so the authorization request carried
+  the placeholder, unlike the token request. The handler's `timeout` now
+  also bounds the whole wait for the callback: on Windows the wait for
+  the browser's connection never ended, and on every platform a
+  connection that sent its request slowly, a byte at a time, kept the
+  handler waiting past the timeout.
+- Server: a token without the required scope (`required_scope`) now gets
+  `403` with the `insufficient_scope` challenge when the server runs
+  under a web server (`McpServer::run()`/`runHttp()` with the default
+  `NativePhpIo`). PHP's `header()` sets the status to `401` whenever a
+  `WWW-Authenticate` header is sent, and `HttpServerRunner` set the status
+  before the headers, so the client received `401` and could not tell
+  that it needed more scope, not a new token. The runner now sends the
+  status last.
 
 ## [2.0.4]
 

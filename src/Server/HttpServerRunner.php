@@ -505,14 +505,19 @@ class HttpServerRunner extends ServerRunner
             return;
         }
 
-        // Send status + headers through the adapter. All SAPI side effects
+        // Send headers + status through the adapter. All SAPI side effects
         // live inside HttpIoInterface implementations — the runner itself
         // stays free of direct header()/echo/flush calls.
-        $this->io->sendStatus($response->getStatusCode());
-
+        //
+        // The status goes last: PHP's header() sets the status to 401
+        // whenever a WWW-Authenticate header is sent, which turned the 403
+        // insufficient_scope challenge into a 401. Setting the status after
+        // the headers keeps the code the transport chose.
         foreach ($response->getHeaders() as $name => $value) {
             $this->io->sendHeader($name, $value);
         }
+
+        $this->io->sendStatus($response->getStatusCode());
 
         // For SSE responses, make the payload visible to the client as
         // promptly as possible: drain any active output buffers and disable

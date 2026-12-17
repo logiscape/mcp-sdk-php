@@ -141,8 +141,9 @@ class StdioServerTransport implements Transport {
      * @return JsonRpcMessage|null
      *   Returns a JsonRpcMessage if successfully parsed,
      *   or null if no data is available yet. A line that is not a valid
-     *   JSON-RPC message is answered with a JSON-RPC error on stdout and
-     *   also gives null.
+     *   JSON-RPC message also gives null: it is answered with a JSON-RPC
+     *   error on stdout, unless it is shaped like a response or a
+     *   notification, which JSON-RPC never answers.
      * @throws RuntimeException if transport not started
      * @throws TransportClosedException if stdin has reached EOF (the client
      *         closed the stream to initiate shutdown per the MCP lifecycle)
@@ -229,9 +230,26 @@ class StdioServerTransport implements Transport {
      * Writes the JSON-RPC error for a line that could not be read as a message.
      * The id is only echoed for a request; otherwise it is null, as JSON-RPC
      * requires when the id cannot be determined.
+     *
+     * A line shaped like a response (no method, with result or error) or a
+     * notification (a string method and no id) is dropped without an answer:
+     * JSON-RPC never answers either, and answering an error response could
+     * start an endless exchange with a peer that does the same.
      */
     private function writeErrorResponse(McpError $error, string $line): void {
         $decoded = json_decode($line, true);
+        if (is_array($decoded)) {
+            $hasMethod = array_key_exists('method', $decoded);
+            $isResponse = !$hasMethod
+                && (array_key_exists('result', $decoded) || array_key_exists('error', $decoded));
+            $isNotification = $hasMethod
+                && is_string($decoded['method'])
+                && !array_key_exists('id', $decoded);
+            if ($isResponse || $isNotification) {
+                return;
+            }
+        }
+
         $id = null;
         if (is_array($decoded) && isset($decoded['method']) && (is_string($decoded['id'] ?? null) || is_int($decoded['id'] ?? null))) {
             $id = $decoded['id'];
@@ -323,11 +341,22 @@ class StdioServerTransport implements Transport {
             // Bubble up as-is
             throw $e;
         } catch (\Exception $e) {
-            // Other exceptions become parse errors
+            // The JSON parsed, so a failed validation is an invalid request;
+            // -32700 is reserved for text that is not JSON at all
             throw new McpError(
                 new TypesErrorData(
-                    code: -32700,
-                    message: 'Parse error: ' . $e->getMessage()
+                    code: -32600,
+                    message: 'Invalid Request: ' . $e->getMessage()
+                )
+            );
+        } catch (\TypeError | \ValueError $e) {
+            // A field of the wrong type (for example a non-object _meta or a
+            // string error code) reaches a typed constructor. Thrown from
+            // here it would end the server, so it is an invalid request too.
+            throw new McpError(
+                new TypesErrorData(
+                    code: -32600,
+                    message: 'Invalid Request: a field has the wrong type'
                 )
             );
         }

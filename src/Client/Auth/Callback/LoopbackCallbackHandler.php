@@ -113,8 +113,8 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
 
         $this->logger->info("Started callback server on {$this->host}:{$actualPort}");
 
-        // Replace {PORT} placeholder with actual port if present
-        $authUrl = str_replace('{PORT}', (string) $actualPort, $authUrl);
+        // Replace the {PORT} placeholder with the actual port if present
+        $authUrl = self::substitutePort($authUrl, $actualPort);
 
         try {
             // Present authorization URL to user
@@ -143,6 +143,29 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
         }
 
         return "http://{$this->host}:{$this->port}/callback";
+    }
+
+    /**
+     * Put the actual port in place of the {PORT} placeholder of the
+     * authorization URL's redirect_uri.
+     *
+     * OAuthClient builds that URL with http_build_query(), which
+     * percent-encodes the braces, so the placeholder arrives as %7BPORT%7D.
+     * Both forms are replaced; otherwise the authorization request carries
+     * the placeholder and the authorization server redirects to an address
+     * that is not this listener.
+     *
+     * Only the redirect_uri value is touched: the other parameters (a
+     * client_id that is a URL, the state, the scope) go to the
+     * authorization server exactly as OAuthClient built them.
+     */
+    private static function substitutePort(string $authUrl, int $port): string
+    {
+        return (string) preg_replace_callback(
+            '/([?&]redirect_uri=)([^&#]*)/',
+            static fn (array $m): string => $m[1] . str_replace(['{PORT}', '%7BPORT%7D'], (string) $port, $m[2]),
+            $authUrl
+        );
     }
 
     /**
@@ -319,6 +342,28 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
     }
 
     /**
+     * Wait until the socket can be read (or, for a listening socket,
+     * accepted) without blocking, or the deadline passes.
+     *
+     * @param \Socket $socket
+     * @param float $deadline A microtime(true) value
+     * @return bool False when the deadline passed first
+     */
+    private static function waitUntilReadable($socket, float $deadline): bool
+    {
+        $remaining = $deadline - microtime(true);
+        if ($remaining <= 0) {
+            return false;
+        }
+        $seconds = (int) $remaining;
+        $read = [$socket];
+        $write = null;
+        $except = null;
+
+        return @socket_select($read, $write, $except, $seconds, (int) (($remaining - $seconds) * 1_000_000)) > 0;
+    }
+
+    /**
      * Wait for the OAuth callback.
      *
      * @param \Socket $socket The server socket
@@ -334,6 +379,19 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
             'usec' => 0,
         ]);
 
+        // One deadline covers the whole wait: the browser's connection and
+        // its request. SO_RCVTIMEO bounds socket_accept() on Linux but not on
+        // Windows, where the wait never ended, and it bounds each read rather
+        // than the request, so a connection that sent a byte now and then
+        // kept authorize() waiting long past the timeout.
+        $deadline = microtime(true) + $this->timeout;
+
+        if (!self::waitUntilReadable($socket, $deadline)) {
+            throw OAuthException::authorizationFailed(
+                'Timed out waiting for authorization callback'
+            );
+        }
+
         // Accept connection
         $client = @socket_accept($socket);
         if ($client === false) {
@@ -345,7 +403,16 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
         try {
             // Read the request
             $request = '';
-            while (($data = @socket_read($client, 1024)) !== false && $data !== '') {
+            while (true) {
+                if (!self::waitUntilReadable($client, $deadline)) {
+                    throw OAuthException::authorizationFailed(
+                        'Timed out waiting for authorization callback'
+                    );
+                }
+                $data = @socket_read($client, 1024);
+                if ($data === false || $data === '') {
+                    break;
+                }
                 $request .= $data;
                 // Stop reading when we have the full HTTP request header
                 if (strpos($request, "\r\n\r\n") !== false) {
