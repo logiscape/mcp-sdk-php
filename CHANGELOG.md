@@ -54,7 +54,12 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   default) now puts its port in the authorization URL. `OAuthClient`
   encodes the `{PORT}` placeholder of the redirect URI as `%7BPORT%7D`,
   which the handler did not match, so the authorization request carried
-  the placeholder, unlike the token request. The handler's `timeout` now
+  the placeholder, unlike the token request. A handler used for a second
+  authorization (for example a retry after a timeout) also named the
+  first attempt's port while listening on a new one: its
+  `getRedirectUri()` now always returns the placeholder in auto-port
+  mode, and `getActualRedirectUri()` gives the port of the last
+  attempt. The handler's `timeout` now
   also bounds the whole wait for the callback: on Windows the wait for
   the browser's connection never ended, and on every platform a
   connection that sent its request slowly, a byte at a time, kept the

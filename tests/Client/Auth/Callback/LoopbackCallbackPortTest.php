@@ -148,6 +148,59 @@ final class LoopbackCallbackPortTest extends TestCase
     }
 
     /**
+     * A handler used again (a retry after a timeout, a later authorization)
+     * takes a new port, and its authorization URL must name that port.
+     * getRedirectUri() returned the first attempt's port once there had been
+     * one, so the second URL carried no placeholder and sent the browser to
+     * a port nothing listened on. The first port is held busy here so the
+     * second listener cannot get the same one by chance.
+     */
+    public function testReusedHandlerNamesTheNewPortOnEachAttempt(): void
+    {
+        if (!extension_loaded('sockets')) {
+            $this->markTestSkipped('LoopbackCallbackHandler needs ext-sockets');
+        }
+
+        $handler = new LoopbackCallbackHandler(port: 0, timeout: 1, openBrowser: false);
+        $firstPort = null;
+        $holder = null;
+
+        try {
+            foreach ([1, 2] as $attempt) {
+                $this->assertSame('http://127.0.0.1:{PORT}/callback', $handler->getRedirectUri(), "attempt {$attempt}");
+
+                ob_start();
+                try {
+                    $handler->authorize(self::authorizationUrl($handler->getRedirectUri()), 'state-1');
+                    $this->fail('Expected authorize() to time out without a callback');
+                } catch (OAuthException $e) {
+                    $this->assertStringContainsString('Timed out', $e->getMessage());
+                } finally {
+                    $output = (string) ob_get_clean();
+                }
+
+                preg_match('/^(https:\S+)$/m', $output, $match);
+                $this->assertArrayHasKey(1, $match, "attempt {$attempt}: no authorization URL shown");
+                $port = $handler->getLastUsedPort();
+                $this->assertNotNull($port);
+                $this->assertSame("http://127.0.0.1:{$port}/callback", self::redirectUriOf($match[1]), "attempt {$attempt}");
+                $this->assertSame($handler->getActualRedirectUri(), self::redirectUriOf($match[1]), "attempt {$attempt}");
+
+                if ($attempt === 1) {
+                    $firstPort = $port;
+                    $holder = @stream_socket_server("tcp://127.0.0.1:{$port}");
+                    $this->assertIsResource($holder, 'Could not hold the first port');
+                }
+            }
+            $this->assertNotSame($firstPort, $handler->getLastUsedPort());
+        } finally {
+            if (is_resource($holder)) {
+                fclose($holder);
+            }
+        }
+    }
+
+    /**
      * The timeout covers reading the request, not only waiting for the
      * connection: a client that sends its request a byte at a time, each
      * within the socket's per-read timeout, kept authorize() waiting long

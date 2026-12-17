@@ -129,15 +129,16 @@ class LoopbackCallbackHandler implements AuthorizationCallbackInterface
 
     /**
      * {@inheritdoc}
+     *
+     * With an auto-selected port (port 0) this is always the {PORT}
+     * placeholder, which authorize() replaces with the port its listener
+     * takes. Each authorize() call takes a new port, so a URI naming an
+     * earlier attempt's port would send the browser where nothing listens.
+     * For the port of the last attempt (the token request's redirect_uri),
+     * use getActualRedirectUri().
      */
     public function getRedirectUri(): string
     {
-        // If we have a last used port, use it
-        if ($this->lastUsedPort !== null) {
-            return "http://{$this->host}:{$this->lastUsedPort}/callback";
-        }
-
-        // If port is auto-selected and not yet determined, return placeholder
         if ($this->port === 0) {
             return "http://{$this->host}:{PORT}/callback";
         }
