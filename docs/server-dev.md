@@ -2875,6 +2875,83 @@ $server
 $server->run();
 ```
 
+### Extensions That Add Methods
+
+Some extensions add their own JSON-RPC methods. The Skills extension
+([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)),
+for example, requires `skills/list` and `skills/get`. Declare the
+extension with `declareExtension()` and register a handler for each
+method with `registerHandler()` on the underlying `Server`. A request for
+a method outside the protocol's built-in set reaches the handler
+registered for it, on both protocol eras; a method with no handler is
+still answered with `-32601 Method not found`. The handler receives the
+request's params (`$params->uri`, `$params->cursor`) and returns a
+`Result` whose fields you set.
+
+```php
+<?php
+// skills_server.php
+require __DIR__ . '/vendor/autoload.php';
+
+use Mcp\Server\McpServer;
+use Mcp\Shared\ErrorData;
+use Mcp\Shared\McpError;
+use Mcp\Types\Result;
+
+$skillMd = "---\nname: git-workflow\ndescription: Our branching and review rules\n---\n\n# Git workflow\n...";
+$uri = 'skill://git-workflow/SKILL.md';
+
+// The skill entry as SEP-2640 defines it: its SKILL.md URI, the frontmatter
+// as an object, and every file of the skill (here only SKILL.md) with its
+// digest and size in bytes.
+$entry = [
+    'uri' => $uri,
+    'frontmatter' => ['name' => 'git-workflow', 'description' => 'Our branching and review rules'],
+    'resources' => [
+        ['uri' => $uri, 'digest' => 'sha256:' . hash('sha256', $skillMd), 'size' => strlen($skillMd)],
+    ],
+];
+
+$server = new McpServer('skills-server');
+
+// Skill files are read with resources/read, and SEP-2640 requires the
+// resources capability, which registering a resource provides.
+$server->resource(uri: $uri, name: 'git-workflow', callback: fn () => $skillMd, mimeType: 'text/markdown');
+
+$server->getServer()->declareExtension('io.modelcontextprotocol/skills');
+
+$server->getServer()->registerHandler('skills/list', function () use ($entry): Result {
+    $result = new Result();
+    $result->skills = [$entry];
+    return $result;
+});
+
+$server->getServer()->registerHandler('skills/get', function ($params) use ($entry): Result {
+    if (($params->uri ?? null) !== $entry['uri']) {
+        throw new McpError(new ErrorData(code: -32602, message: 'Unknown skill URI'));
+    }
+    $result = new Result();
+    $result->skill = $entry;
+    return $result;
+});
+
+$server->run();
+```
+
+Notifications an extension defines work the same way with
+`registerNotificationHandler()`. A notification with an unknown method
+and no handler is ignored.
+
+The SDK does not tie a registered method to an extension, so it does not
+check what the client declared. SEP-2640 does not require clients to
+declare the Skills extension: a client calls `skills/list` after seeing
+the server's declaration. If an extension you implement does require the
+client's declaration, check it in the handler and reject the request
+otherwise; on the `2026-07-28` path,
+`$server->getServer()->getSession()?->clientDeclaresExtension($extensionId)`
+reports whether the request's client capabilities declare it (legacy
+revisions have no extensions).
+
 ---
 
 ## Deprecated Protocol Features

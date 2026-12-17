@@ -119,6 +119,12 @@ behavior change.
   both sides and answers a request whose `params` is not an object with
   `-32600` (not a valid request object); method-specific parameter errors
   keep `-32602`.
+- **Messages before the legacy handshake completes.** On a legacy stdio
+  session, a request other than `initialize` sent before the handshake
+  completes (for example `tools/list`) ends the server with an uncaught
+  exception, and so does a notification sent then. The work answers such
+  a request with a JSON-RPC error and drops such a notification, so the
+  session stays usable.
 - **HTTPS for OAuth endpoints.** The MCP authorization spec (following
   OAuth 2.1) requires every authorization-server endpoint to be served
   over HTTPS; only redirect URIs may use `http` on `localhost`. The client
@@ -337,6 +343,14 @@ the release focused on the spec revision (guiding principles #1 and #4).
 ### Other post-v2 candidates
 
 Carried forward from the v2 cycle, in no committed order:
+
+- **Skills extension helpers (SEP-2640).** A server can implement the
+  Skills extension today by declaring it and registering handlers for
+  `skills/list` and `skills/get` (see "Extensions That Add Methods" in
+  [docs/server-dev.md](docs/server-dev.md)). A first-class layer would
+  build the skill entries (frontmatter, file digests and sizes) from
+  skill directories, serve their files as `skill://` resources, and
+  support the optional `resources/directory/read`.
 
 - **Tasks extension follow-ups** as the extension's own draft line moves:
   the optional `notifications/tasks` status push (this SDK is poll-based

@@ -75,11 +75,24 @@ final class ClientRequest implements RequestWrapperInterface {
             $request instanceof TaskUpdateRequest ||
             $request instanceof TaskCancelRequest ||
             $request instanceof DiscoverRequest ||
-            $request instanceof SubscriptionsListenRequest
+            $request instanceof SubscriptionsListenRequest ||
+            $request instanceof ExtensionRequest
         )) {
             throw new \InvalidArgumentException('Invalid client request type');
         }
         $this->request = $request;
+    }
+
+    /**
+     * Wrap a request for a method outside the protocol's built-in set (for
+     * example an extension method) whose handler the receiver has
+     * registered. {@see fromMethodAndParams()} throws UnknownMethodException
+     * for such a method; the server calls this only when a handler exists.
+     *
+     * @param array<string, mixed> $params The request parameters from the JSON-RPC message
+     */
+    public static function forRegisteredMethod(string $method, array $params): self {
+        return new self(ExtensionRequest::fromWireParams($method, $params));
     }
 
     /**

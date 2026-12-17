@@ -312,6 +312,12 @@ class ServerSession extends BaseSession {
      * for malformed known methods — with the original request id, on both
      * eras. Letting the exception escape the read loop would tear down the
      * request with no JSON-RPC response at all.
+     *
+     * Construction and validation failures reach
+     * {@see handleInvalidIncomingRequest()} and
+     * {@see handleInvalidIncomingNotification()} from BaseSession; the catch
+     * below remains as a backstop for an InvalidArgumentException raised
+     * later on the request path.
      */
     protected function handleIncomingMessage(JsonRpcMessage $message): void {
         $inner = $message->message;
@@ -339,6 +345,57 @@ class ServerSession extends BaseSession {
         } finally {
             $this->currentRawMeta = null;
         }
+    }
+
+    /**
+     * A request that cannot be built or fails validation is answered: -32601
+     * for an unknown method, -32602 for invalid params, including a field of
+     * the wrong type (a TypeError from a typed constructor, which used to
+     * escape and end a stdio server).
+     */
+    protected function handleInvalidIncomingRequest(\Mcp\Types\JSONRPCRequest $message, \Throwable $e): void {
+        if (!$e instanceof InvalidArgumentException) {
+            $e = new InvalidArgumentException('a field has the wrong type', 0, $e);
+        }
+        $this->answerMalformedRequest($message, $e);
+    }
+
+    /**
+     * A notification that cannot be built or fails validation (an unknown
+     * method with no registered handler, missing params, a field of the
+     * wrong type) is dropped: JSON-RPC never answers a notification. Letting
+     * the exception escape ended the stdio server.
+     */
+    protected function handleInvalidIncomingNotification(JSONRPCNotification $message, \Throwable $e): void {
+        $this->logger->warning("Ignoring notification {$message->method}: " . $e->getMessage());
+    }
+
+    /**
+     * A request for a method outside the built-in set (for example an
+     * extension method such as `skills/list`) is routed to the handler
+     * registered for it. Without a registered handler it stays an unknown
+     * method and is answered -32601 as before.
+     *
+     * @param array<string, mixed> $params
+     */
+    protected function requestForUnknownMethod(string $method, array $params): ?\Mcp\Types\RequestWrapperInterface {
+        if (!isset($this->methodRequestHandlers[$method])) {
+            return null;
+        }
+        return ClientRequest::forRegisteredMethod($method, $params);
+    }
+
+    /**
+     * A notification for a method outside the built-in set is routed to the
+     * notification handler registered for it; any other is dropped.
+     *
+     * @param array<string, mixed> $params
+     */
+    protected function notificationForUnknownMethod(string $method, array $params): ?\Mcp\Types\McpModel {
+        if (!isset($this->methodNotificationHandlers[$method])) {
+            return null;
+        }
+        return ClientNotification::forRegisteredMethod($method, $params);
     }
 
     /**

@@ -50,11 +50,24 @@ class ClientNotification implements McpModel {
             $notification instanceof CancelledNotification ||
             $notification instanceof InitializedNotification ||
             $notification instanceof ProgressNotification ||
-            $notification instanceof RootsListChangedNotification
+            $notification instanceof RootsListChangedNotification ||
+            $notification instanceof ExtensionNotification
         )) {
             throw new \InvalidArgumentException('Invalid client notification type');
         }
         $this->notification = $notification;
+    }
+
+    /**
+     * Wrap a notification for a method outside the protocol's built-in set
+     * (for example an extension notification) whose handler the receiver
+     * has registered. {@see fromMethodAndParams()} throws
+     * UnknownMethodException for such a method.
+     *
+     * @param array<string, mixed> $params The notification parameters from the JSON-RPC message
+     */
+    public static function forRegisteredMethod(string $method, array $params): self {
+        return new self(ExtensionNotification::fromWireParams($method, $params));
     }
 
     /**
@@ -71,7 +84,7 @@ class ClientNotification implements McpModel {
             'notifications/initialized' => self::createInitializedNotification($params),
             'notifications/progress' => self::createProgressNotification($params),
             'notifications/roots/list_changed' => self::createRootsListChangedNotification($params),
-            default => throw new \InvalidArgumentException("Unknown client notification method: $method"),
+            default => throw new \Mcp\Shared\UnknownMethodException("Unknown client notification method: $method"),
         };
     }
 

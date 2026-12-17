@@ -26,9 +26,12 @@ declare(strict_types=1);
 namespace Mcp\Shared;
 
 /**
- * Thrown when an incoming JSON-RPC request names a method this peer does
- * not implement (e.g. {@see \Mcp\Types\ClientRequest::fromMethodAndParams()}
- * falls through its method dispatch).
+ * Thrown when an incoming JSON-RPC request or notification names a method
+ * this peer does not implement (e.g.
+ * {@see \Mcp\Types\ClientRequest::fromMethodAndParams()} falls through its
+ * method dispatch). A session may still route such a method to a handler
+ * registered for it (an extension method); otherwise a request is answered
+ * with -32601 and a notification is dropped.
  *
  * Extends InvalidArgumentException so existing catch sites keep working;
  * the dedicated type lets callers distinguish "unknown method" (answer

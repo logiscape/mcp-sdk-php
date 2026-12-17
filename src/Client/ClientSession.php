@@ -145,6 +145,14 @@ class ClientSession extends BaseSession {
     private ?string $modernWireVersion = null;
 
     /**
+     * True while a `server/discover` request is waiting for its answer.
+     * Discover is a 2026-07-28 exchange even before the session knows the
+     * era, so server requests arriving meanwhile are not answered either
+     * (see {@see handleIncomingMessage()}).
+     */
+    private bool $discoverPending = false;
+
+    /**
      * Default probe timeout (seconds) for {@see negotiate()} when neither
      * a probe timeout nor a session read timeout was configured. The spec
      * requires falling back to the legacy handshake when a server does
@@ -438,8 +446,13 @@ class ClientSession extends BaseSession {
 
         $request = new DiscoverRequest(new RequestParams($meta));
 
-        /** @var DiscoverResult */
-        return $this->sendRequest($request, DiscoverResult::class);
+        $this->discoverPending = true;
+        try {
+            /** @var DiscoverResult */
+            return $this->sendRequest($request, DiscoverResult::class);
+        } finally {
+            $this->discoverPending = false;
+        }
     }
 
     /**
@@ -1985,6 +1998,51 @@ class ClientSession extends BaseSession {
         $this->logger->info("Received response for request ID: $requestIdValue");
 
         return $futureResult;
+    }
+
+    /**
+     * A server notification the client cannot build or validate (an unknown
+     * method, such as an extension's or one from a newer revision, missing
+     * params, a field of the wrong type) is dropped: JSON-RPC never answers
+     * a notification. Before, the exception was thrown from the call the
+     * application was waiting on.
+     */
+    protected function handleInvalidIncomingNotification(\Mcp\Types\JSONRPCNotification $message, \Throwable $e): void {
+        $this->logger->warning("Ignoring server notification {$message->method}: " . $e->getMessage());
+    }
+
+    /**
+     * Intake override: under 2026-07-28 servers do not send JSON-RPC
+     * requests and a client MUST NOT send JSON-RPC responses (server-to-client
+     * interactions ride in InputRequiredResult). A request arriving anyway on
+     * a modern session, or while the server/discover probe is pending, is
+     * dropped before it is built, so neither the built-in ping responder nor
+     * any onRequest() handler answers it. Legacy sessions are unchanged.
+     */
+    protected function handleIncomingMessage(JsonRpcMessage $message): void {
+        $inner = $message->message;
+        if ($inner instanceof \Mcp\Types\JSONRPCRequest && ($this->isModernMode() || $this->discoverPending)) {
+            $this->logger->warning("Ignoring server request {$inner->method}: a 2026-07-28 client does not answer server requests");
+            return;
+        }
+        parent::handleIncomingMessage($message);
+    }
+
+    /**
+     * A server request the client cannot build or validate is answered
+     * (legacy sessions only; see {@see handleIncomingMessage()}): -32601
+     * Method not found for an unknown method, -32602 for invalid params,
+     * with the request's id. Before, the exception was thrown from the call
+     * the application was waiting on.
+     */
+    protected function handleInvalidIncomingRequest(\Mcp\Types\JSONRPCRequest $message, \Throwable $e): void {
+        $this->logger->warning("Refusing server request {$message->method}: " . $e->getMessage());
+        $this->sendResponse($message->id, $e instanceof \Mcp\Shared\UnknownMethodException
+            ? new ErrorData(code: -32601, message: "Method not found: {$message->method}")
+            : new ErrorData(
+                code: -32602,
+                message: 'Invalid params: ' . ($e instanceof InvalidArgumentException ? $e->getMessage() : 'a field has the wrong type')
+            ));
     }
 
     /**

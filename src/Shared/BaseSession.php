@@ -364,11 +364,16 @@ abstract class BaseSession {
         $innerMessage = $message->message;
 
         if ($innerMessage instanceof JSONRPCRequest) {
-            // It's a request
-            $request = $this->validateIncomingRequest($innerMessage);
-
-            // Validate request
-            $request->validate();
+            // It's a request: build the typed request and validate it. Only
+            // these two steps are guarded; an exception from a handler below
+            // is not an invalid message.
+            try {
+                $request = $this->validateIncomingRequest($innerMessage);
+                $request->validate();
+            } catch (InvalidArgumentException | \TypeError | \ValueError $e) {
+                $this->handleInvalidIncomingRequest($innerMessage, $e);
+                return;
+            }
 
             $paramsArray = [];
             if ($innerMessage->params instanceof \Mcp\Types\McpModel) {
@@ -405,8 +410,13 @@ abstract class BaseSession {
             }
         } elseif ($innerMessage instanceof JSONRPCNotification) {
             // It's a notification
-            $notification = $this->validateIncomingNotification($innerMessage);
-            $notification->validate();
+            try {
+                $notification = $this->validateIncomingNotification($innerMessage);
+                $notification->validate();
+            } catch (InvalidArgumentException | \TypeError | \ValueError $e) {
+                $this->handleInvalidIncomingNotification($innerMessage, $e);
+                return;
+            }
 
             // Call onNotification handlers
             foreach ($this->notificationHandlers as $handler) {
@@ -438,8 +448,62 @@ abstract class BaseSession {
             $params = (array) $params->jsonSerialize();
         }
         
-        $request = $requestClass::fromMethodAndParams($message->method, $params);
-        return $request;
+        try {
+            return $requestClass::fromMethodAndParams($message->method, $params);
+        } catch (UnknownMethodException $e) {
+            // A method outside the built-in set; a subclass may route it to
+            // a handler registered for it (an extension method).
+            $request = $this->requestForUnknownMethod($message->method, $params);
+            if ($request === null) {
+                throw $e;
+            }
+            return $request;
+        }
+    }
+
+    /**
+     * Called when an incoming request cannot be built or fails validation:
+     * an unknown method (UnknownMethodException), missing or invalid params
+     * (InvalidArgumentException), or a field of the wrong type reaching a
+     * typed constructor (TypeError/ValueError). The default rethrows, as
+     * before; sessions override it to answer the request instead.
+     */
+    protected function handleInvalidIncomingRequest(JSONRPCRequest $message, \Throwable $e): void {
+        throw $e;
+    }
+
+    /**
+     * Called when an incoming notification cannot be built or fails
+     * validation (see {@see handleInvalidIncomingRequest()}). The default
+     * rethrows, as before; sessions override it to drop the notification,
+     * which JSON-RPC never answers.
+     */
+    protected function handleInvalidIncomingNotification(JSONRPCNotification $message, \Throwable $e): void {
+        throw $e;
+    }
+
+    /**
+     * Build the request wrapper for a method the typed request classes do
+     * not know, or return null to treat it as an unknown method (the
+     * UnknownMethodException is rethrown). The default knows no such
+     * methods.
+     *
+     * @param array<string, mixed> $params The decoded request params
+     */
+    protected function requestForUnknownMethod(string $method, array $params): ?RequestWrapperInterface {
+        return null;
+    }
+
+    /**
+     * Build the notification for a method the typed notification classes do
+     * not know, or return null to treat it as an unknown method (the
+     * UnknownMethodException is rethrown). The default knows no such
+     * methods.
+     *
+     * @param array<string, mixed> $params The decoded notification params
+     */
+    protected function notificationForUnknownMethod(string $method, array $params): ?McpModel {
+        return null;
     }
 
     /**
@@ -455,8 +519,15 @@ abstract class BaseSession {
             $params = (array) $params->jsonSerialize();
         }
     
-        $notification = $notificationClass::fromMethodAndParams($message->method, $params);
-        return $notification;
+        try {
+            return $notificationClass::fromMethodAndParams($message->method, $params);
+        } catch (UnknownMethodException $e) {
+            $notification = $this->notificationForUnknownMethod($message->method, $params);
+            if ($notification === null) {
+                throw $e;
+            }
+            return $notification;
+        }
     }
 
     /**

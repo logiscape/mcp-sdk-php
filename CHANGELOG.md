@@ -16,7 +16,50 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+### Added
+
+- Server: a handler registered with `Server::registerHandler()` for a
+  method outside the protocol's built-in set, such as an extension method,
+  is now called, on both protocol eras. Before, the session answered every
+  such request with `-32601 Method not found` before looking for a
+  handler, so a server could not implement an extension that adds methods,
+  like the Skills extension's `skills/list` and `skills/get` (SEP-2640)
+  ([#69](https://github.com/logiscape/mcp-sdk-php/issues/69)). The handler
+  receives the request's params with every field (`$params->uri`) and
+  returns a `Result` with the fields it sets. A method with no registered
+  handler is still answered with `-32601`. Notification handlers registered
+  with `registerNotificationHandler()` for extension notifications are
+  called the same way. See "Extensions That Add Methods" in
+  `docs/server-dev.md`.
+
 ### Fixed
+
+- Server: a notification with an unknown method, missing params or a field
+  of the wrong type (an array `progressToken`) no longer ends the server.
+  The exception from building it escaped the session, so one such
+  notification from a client (for example from an extension, or from a
+  newer revision) ended a stdio server. JSON-RPC never answers a
+  notification, so it is now dropped with a logged warning. A request
+  with a field of the wrong type (a `tools/call` whose `name` is not a
+  string) is now answered with `-32602 Invalid params`; its `TypeError`
+  also ended a stdio server.
+- Client: a server notification the client cannot build or validate (an
+  unknown method, missing params, a field of the wrong type) no longer
+  throws from the call the application is waiting on; it is dropped. On a
+  legacy session, a server request with an unknown method is now answered
+  with `-32601 Method not found`, and one with invalid params with
+  `-32602`, instead of throwing from the pending call. An exception from
+  the application's own `onRequest()`/`onNotification()` handler still
+  reaches the application as before.
+- Client: a `2026-07-28` client no longer answers server requests. In that
+  revision servers do not send JSON-RPC requests (server-to-client
+  interactions come back inside the result as input requests), and a
+  client must not send JSON-RPC responses. A request arriving anyway on a
+  modern session, or while the `server/discover` probe is waiting, is now
+  dropped with a logged warning. Before, the client answered it: a `ping`
+  with `{}`, a request with an `onRequest()`, `onElicit()`, `onSampling()`
+  or `onListRoots()` handler with that handler's result. Legacy sessions
+  answer server requests as before.
 
 - Client: the stdio transport now receives a server message that arrives
   in several reads. It reads the server's stdout without blocking, so

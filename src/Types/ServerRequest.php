@@ -67,7 +67,7 @@ final class ServerRequest implements RequestWrapperInterface {
             'sampling/createMessage' => self::createCreateMessageRequest($params),
             'roots/list' => new self(new ListRootsRequest()),
             'elicitation/create' => self::createElicitationRequest($params),
-            default => throw new \InvalidArgumentException("Unknown server request method: $method")
+            default => throw new \Mcp\Shared\UnknownMethodException("Unknown server request method: $method")
         };
     }
 

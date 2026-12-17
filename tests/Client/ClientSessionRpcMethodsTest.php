@@ -756,7 +756,8 @@ final class ClientSessionRpcMethodsTest extends TestCase
     {
         $readStream  = new MemoryStream();
         $writeStream = new MemoryStream();
-        $session     = $this->createRestoredSession($readStream, $writeStream);
+        // Legacy era: a 2026-07-28 client does not answer server requests
+        $session     = $this->createRestoredSession($readStream, $writeStream, protocolVersion: Version::LATEST_LEGACY_PROTOCOL_VERSION);
 
         $session->dispatchIncomingMessage(new JsonRpcMessage(
             new JSONRPCRequest(jsonrpc: '2.0', id: new RequestId(99), method: 'ping')
@@ -791,7 +792,8 @@ final class ClientSessionRpcMethodsTest extends TestCase
     {
         $readStream  = new MemoryStream();
         $writeStream = new MemoryStream();
-        $session     = $this->createRestoredSession($readStream, $writeStream);
+        // Legacy era: a 2026-07-28 client does not answer server requests
+        $session     = $this->createRestoredSession($readStream, $writeStream, protocolVersion: Version::LATEST_LEGACY_PROTOCOL_VERSION);
 
         $userObservedPing = false;
         $userTriedToRespond = false;
@@ -838,7 +840,8 @@ final class ClientSessionRpcMethodsTest extends TestCase
     {
         $readStream  = new MemoryStream();
         $writeStream = new MemoryStream();
-        $session     = $this->createRestoredSession($readStream, $writeStream);
+        // Legacy era: a 2026-07-28 client drops every server request unread
+        $session     = $this->createRestoredSession($readStream, $writeStream, protocolVersion: Version::LATEST_LEGACY_PROTOCOL_VERSION);
 
         // roots/list is a known ServerRequest variant that the SDK does not
         // auto-handle; the built-in ping handler should not respond to it.

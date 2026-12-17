@@ -83,7 +83,7 @@ class ServerNotification implements McpModel {
             'notifications/tools/list_changed' => self::createToolListChangedNotification($params),
             'notifications/message' => self::createLoggingMessageNotification($params),
             'notifications/elicitation/complete' => self::createElicitationCompleteNotification($params),
-            default => throw new \InvalidArgumentException("Unknown server notification method: $method")
+            default => throw new \Mcp\Shared\UnknownMethodException("Unknown server notification method: $method")
         };
     }
 

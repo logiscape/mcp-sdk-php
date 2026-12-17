@@ -464,6 +464,8 @@ final class ClientSessionElicitationTest extends TestCase
      * Build a session via createRestored() — no handshake, already "initialized."
      * Sets $writeStream to an empty stream so the caller sees only responses
      * to server-initiated requests they dispatch during the test.
+     * Legacy era: only there does a server send JSON-RPC requests (a
+     * 2026-07-28 client drops them unanswered).
      */
     private function makeRestoredSession(?MemoryStream &$writeStream): ClientSession
     {
@@ -473,14 +475,14 @@ final class ClientSessionElicitationTest extends TestCase
         $initResult = new InitializeResult(
             capabilities: new ServerCapabilities(),
             serverInfo: new Implementation(name: 'test-server', version: '1.0.0'),
-            protocolVersion: Version::LATEST_PROTOCOL_VERSION,
+            protocolVersion: Version::LATEST_LEGACY_PROTOCOL_VERSION,
         );
 
         return ClientSession::createRestored(
             readStream: $readStream,
             writeStream: $writeStream,
             initResult: $initResult,
-            negotiatedProtocolVersion: Version::LATEST_PROTOCOL_VERSION,
+            negotiatedProtocolVersion: Version::LATEST_LEGACY_PROTOCOL_VERSION,
             nextRequestId: 0,
             readTimeout: 2.0,
         );

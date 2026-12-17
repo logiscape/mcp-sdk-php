@@ -116,11 +116,17 @@ class Server {
      * in the `extensions` capability map ({@see getCapabilities()}) and so in
      * the `initialize` result and `server/discover`.
      *
-     * Use this for extensions that add no dedicated RPC handler the capability
-     * derivation can key off — notably the MCP Apps extension
+     * Use this for extensions the capability derivation cannot key off a
+     * built-in handler for — the MCP Apps extension
      * ({@see \Mcp\Types\ExtensionIds::UI}), declared by
-     * {@see \Mcp\Server\McpServer::ui()}. The Tasks extension is still derived
-     * from its registered `tasks/get` handler and does not need this.
+     * {@see \Mcp\Server\McpServer::ui()}, or an extension that adds its own
+     * methods, such as the Skills extension (`io.modelcontextprotocol/skills`,
+     * whose `skills/list` and `skills/get` are registered with
+     * {@see registerHandler()}). A request or notification for a method
+     * outside the protocol's built-in set reaches the handler registered for
+     * it; without one it is answered -32601 (a notification is dropped). The
+     * Tasks extension is still derived from its registered `tasks/get`
+     * handler and does not need this.
      *
      * @param array<string, mixed> $settings Extension-specific settings; the
      *        empty array is advertised as the empty object `{}`.
