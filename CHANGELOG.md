@@ -16,6 +16,8 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+## [2.0.5]
+
 ### Added
 
 - Server: a handler registered with `Server::registerHandler()` for a
@@ -60,7 +62,6 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   with `{}`, a request with an `onRequest()`, `onElicit()`, `onSampling()`
   or `onListRoots()` handler with that handler's result. Legacy sessions
   answer server requests as before.
-
 - Client: the stdio transport now receives a server message that arrives
   in several reads. It reads the server's stdout without blocking, so
   `fgets()` also returns the part of a line that has arrived so far;
