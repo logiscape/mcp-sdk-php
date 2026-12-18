@@ -16,6 +16,44 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+### Changed
+
+- Conformance testing moves to the stable conformance tool `0.2.0`
+  (published 2026-12-17), which merges the upstream stable and draft
+  tracks. One pin replaces the `0.1.16` stable pin and the
+  `0.2.0-alpha.12` draft alias, and one baseline
+  (`conformance/conformance-baseline.yml`) replaces the two per-track
+  baselines. One run of the `0.2.0` tool speaks one spec revision's wire,
+  so `composer conformance` now runs the server and client suites once per
+  revision: `2026-07-28` (including the Tasks, Skills and auth extension
+  scenarios), `2025-11-25`, `2025-06-18` and `2025-03-26`. The client
+  legs below `2025-11-25` still run on the `2025-11-25` wire, because the
+  SDK client always offers its latest legacy revision. They test those
+  revisions' scenarios, not the older wire (see `conformance/README.md`).
+  `CONFORMANCE_SPEC_VERSION` selects one revision. The new
+  `composer conformance-requirements` runs the tool's frozen `2026-07-28`
+  and `2025-11-25` requirement sets, the scenarios SEP-1730 tier scoring
+  counts; both are 100% scored on the server and client side. The
+  `conformance-draft*` composer scripts are removed: the tool's draft
+  suite is empty at `0.2.0`. CI runs every revision through the project
+  runner.
+- Conformance baseline: the server list stays empty. The client list holds
+  per-check entries for the DPoP (`auth/dpop`, `auth/dpop-nonce`,
+  SEP-1932) and Workload Identity Federation (`auth/wif-jwt-bearer`,
+  SEP-1933) extension scenarios, which run for the first time and which
+  the SDK does not implement (tracked in ROADMAP.md).
+- Conformance harness: `conformance/everything-client.php` handles the
+  scenario renamed in `0.2.0` (`auth/cross-app-access-complete-flow` is now
+  `auth/enterprise-managed-authorization`). It now runs the SDK's default
+  Authorization Server Binding in every scenario. The `--track` switch is
+  gone, and `allowUnboundClientCredentials` is opted into only for the four
+  extension scenarios whose context still carries no `issuer`. The fixture
+  fails such a scenario on purpose once the tool starts supplying one.
+  `conformance/everything-server.php` adds the `test_reconnection` tool
+  that `server-sse-polling` (SEP-1699) calls. That scenario now runs, since
+  the server legs use the `all` suite, and the SDK delivers the result on
+  the originating SSE stream.
+
 ## [2.0.5]
 
 ### Added

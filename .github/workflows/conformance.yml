@@ -12,75 +12,19 @@ concurrency:
   group: conformance-${{ github.ref }}
   cancel-in-progress: true
 
+# Both jobs drive the conformance tool pinned in package.json through the
+# project's own runner (conformance/run-conformance.php) rather than the
+# upstream GitHub Action. Since conformance 0.2.0 one tool run speaks one
+# spec revision's wire, so each side is run once per revision the SDK
+# supports (2026-07-28 with the extension scenarios, 2025-11-25, 2025-06-18,
+# 2025-03-26), all against conformance/conformance-baseline.yml. The runner
+# also starts everything-server.php with PHP_CLI_SERVER_WORKERS, which the
+# 2026-07-28 scenarios that hold a stream open while sending a second
+# request (subscriptions/listen, multiple streams) need; a single-worker
+# `php -S` would deadlock on them.
 jobs:
   server:
     name: Server conformance
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.1'
-          extensions: mbstring, json, curl
-          coverage: none
-          tools: composer:v2
-
-      - name: Install PHP dependencies
-        run: composer install --prefer-dist --no-progress --no-interaction
-
-      - name: Start MCP server
-        run: |
-          php -S 127.0.0.1:3000 conformance/everything-server.php &
-          # Wait until the server accepts HTTP requests.
-          # Match only real HTTP status codes (100-599). curl prints "000" on
-          # connection failure, so "^[0-9]{3}$" would exit the loop before the
-          # server is listening — "^[1-5][0-9]{2}$" rejects 000 explicitly.
-          timeout 30 bash -c \
-            'until curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000 | grep -qE "^[1-5][0-9]{2}$"; do sleep 0.5; done'
-
-      - name: Run server conformance
-        uses: modelcontextprotocol/conformance@v0.1.16
-        with:
-          mode: server
-          url: http://127.0.0.1:3000
-          expected-failures: ./conformance/conformance-baseline.yml
-
-  client:
-    name: Client conformance
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.1'
-          extensions: mbstring, json, curl
-          coverage: none
-          tools: composer:v2
-
-      - name: Install PHP dependencies
-        run: composer install --prefer-dist --no-progress --no-interaction
-
-      - name: Run client conformance
-        uses: modelcontextprotocol/conformance@v0.1.16
-        with:
-          mode: client
-          command: 'php conformance/everything-client.php'
-          suite: all
-          timeout: 120000
-          expected-failures: ./conformance/conformance-baseline.yml
-
-  # Draft track: the 2026-07-28 draft-spec scenarios from the pinned
-  # 0.2.0-alpha conformance tool (npm alias "conformance-draft" in
-  # package.json), gated by conformance/conformance-draft-baseline.yml.
-  # The upstream GitHub Action has no alpha tag, so this job drives the
-  # locally-installed pin through the project's own runner, which also
-  # manages the test-server lifecycle.
-  draft:
-    name: Draft conformance (2026-07-28 track)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -101,10 +45,38 @@ jobs:
       - name: Install PHP dependencies
         run: composer install --prefer-dist --no-progress --no-interaction
 
-      # package-lock.json is gitignored; both conformance pins are exact
-      # versions in package.json, so npm install is reproducible.
-      - name: Install pinned conformance tools
+      # package-lock.json is gitignored; the conformance pin is an exact
+      # version in package.json, so npm install is reproducible.
+      - name: Install pinned conformance tool
         run: npm install
 
-      - name: Run draft conformance (server + client)
-        run: composer conformance-draft
+      - name: Run server conformance (every spec revision)
+        run: composer conformance-server
+
+  client:
+    name: Client conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: mbstring, json, curl
+          coverage: none
+          tools: composer:v2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install PHP dependencies
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      - name: Install pinned conformance tool
+        run: npm install
+
+      - name: Run client conformance (every spec revision)
+        run: composer conformance-client

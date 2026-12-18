@@ -25,11 +25,9 @@ A handful of principles apply to every change:
 1. **Spec-faithful, no shortcuts.** Implementations must match the intent of
    the MCP specification. We do not bypass SDK code paths or hand-craft
    responses purely to green a conformance test. A test we cannot honestly
-   pass goes in the relevant track's baseline file
-   ([`conformance/conformance-baseline.yml`](conformance/conformance-baseline.yml)
-   for the stable track,
-   [`conformance/conformance-draft-baseline.yml`](conformance/conformance-draft-baseline.yml)
-   for the `2026-07-28` draft track) with a documented root cause. See
+   pass goes in the baseline file
+   ([`conformance/conformance-baseline.yml`](conformance/conformance-baseline.yml))
+   with a documented root cause. See
    [`conformance/README.md`](conformance/README.md) for the longer version.
 2. **cPanel / Apache compatibility is mandatory for core MCP features.** If a
    change breaks a core feature under shared hosting, it's not ready. Features
@@ -71,13 +69,12 @@ conventions, and interpretation — is
 - **`composer check`** (PHPUnit + PHPStan) — run before every PR; it must
   pass.
 - **MCP Conformance suite** — not part of `composer check` because it
-  needs Node.js. Two tracks run during v2 development: `composer
-  conformance` (stable, published-spec scenarios — the regression gate)
-  and `composer conformance-draft` (the `2026-07-28` RC scenarios). Run
-  the stable track when your change touches protocol handling,
+  needs Node.js. `composer conformance` runs the server and client
+  suites once per spec revision (`2026-07-28` with the extension
+  scenarios, `2025-11-25`, `2025-06-18`, `2025-03-26`) against one
+  baseline. Run it when your change touches protocol handling,
   transports, session management, `McpServer`, or anything under
-  `src/Shared/`; add the draft track when it touches `2026-07-28`
-  behavior. See [`conformance/README.md`](conformance/README.md) for how
+  `src/Shared/`. See [`conformance/README.md`](conformance/README.md) for how
   to interpret the baselines and when it is — and is not — acceptable to
   update them.
 - **Official MCP Inspector** and **real-world AI applications** —

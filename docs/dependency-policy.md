@@ -55,15 +55,16 @@ Tooling that is not a Composer dependency but still affects test outcomes:
 
 | Tool                             | Pin location                                     | Why pinned                                                                 |
 | -------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------- |
-| `@modelcontextprotocol/conformance` | [`package.json`](../package.json) + [`.github/workflows/conformance.yml`](../.github/workflows/conformance.yml) | The conformance baseline is bound to a specific tool version. Bumping the tool may surface new tests that require a baseline refresh. |
+| `@modelcontextprotocol/conformance` | [`package.json`](../package.json) (CI installs it from there) | The conformance baseline is bound to a specific tool version. Bumping the tool may surface new tests that require a baseline refresh. |
 
 Bumping the conformance tool version is its own PR with:
 
 1. A refreshed [`conformance/conformance-baseline.yml`](../conformance/conformance-baseline.yml),
    with any new entries explained.
 2. A note in [CHANGELOG.md](../CHANGELOG.md) mentioning the new tool version.
-3. An updated tool version string in
-   [`.github/workflows/conformance.yml`](../.github/workflows/conformance.yml).
+3. The spec-revision legs and requirement sets at the top of
+   [`conformance/run-conformance.php`](../conformance/run-conformance.php)
+   re-checked against the new tool.
 
 ## When dependencies are updated
 

@@ -6,103 +6,90 @@
  * Orchestrates the official MCP conformance test suite against this SDK's
  * everything-server.php and everything-client.php implementations.
  *
- * Two tracks are supported (they merge into a single pin and baseline when
- * the new stable conformance suite ships — see conformance/README.md):
- *   - Stable track: the pinned stable conformance tool with the published-spec
- *     scenarios, gated by conformance-baseline.yml. This is the legacy
- *     regression gate.
- *   - Draft track: the pinned 0.2.0-alpha line carrying the 2026-07-28
- *     draft-spec scenarios, run with --suite draft and gated by its own
- *     conformance-draft-baseline.yml. Installed under the npm alias
- *     "conformance-draft" so both pins coexist.
+ * One tool pin (package.json), one baseline (conformance-baseline.yml).
+ * Since conformance 0.2.0 a run speaks exactly one spec revision's wire: a
+ * run without --spec-version covers the latest release (2026-07-28, the
+ * stateless lifecycle) plus the extension scenarios, and every earlier
+ * revision needs its own run. The SDK speaks every revision from 2024-11-05
+ * through 2026-07-28, so the gate is a matrix: each side (server, client) is
+ * run once per spec revision the tool models (SPEC_VERSION_LEGS), all against
+ * the same baseline. The tool only reports a baseline entry as stale when its
+ * scenario or check demonstrably passes, so an entry for a scenario that one
+ * leg does not run never trips that leg.
  *
  * Usage:
- *   php conformance/run-conformance.php              # Run both server and client tests (stable track)
- *   php conformance/run-conformance.php server        # Run server tests only
- *   php conformance/run-conformance.php client        # Run client tests only
- *   php conformance/run-conformance.php server <scenario>  # Run a single server scenario
- *   php conformance/run-conformance.php client <scenario>  # Run a single client scenario
- *   php conformance/run-conformance.php draft          # Run both server and client draft tests (suite + baselined scenarios the suite omits)
- *   php conformance/run-conformance.php server-draft   # Draft server tests only
- *   php conformance/run-conformance.php client-draft   # Draft client tests (suite + baselined scenarios the suite omits)
- *   php conformance/run-conformance.php server-draft <scenario>  # Single draft server scenario
- *   php conformance/run-conformance.php client-draft <scenario>  # Single draft client scenario
+ *   php conformance/run-conformance.php                     # Server and client, every leg
+ *   php conformance/run-conformance.php server              # Server, every leg
+ *   php conformance/run-conformance.php client              # Client, every leg
+ *   php conformance/run-conformance.php server <scenario>   # One server scenario
+ *   php conformance/run-conformance.php client <scenario>   # One client scenario
+ *   php conformance/run-conformance.php requirements        # Tier view: the frozen requirement sets
+ *
+ * A single scenario runs at the revision the tool picks for it (the latest
+ * release when it applies there, otherwise the newest revision it applies
+ * to) unless CONFORMANCE_SPEC_VERSION names one.
  *
  * Environment variables:
- *   CONFORMANCE_PORT          Port for test server (default: 3000)
- *   CONFORMANCE_SERVER_SUITE  Server test suite (default: "active"; options: active, all, pending; stable track only)
- *   CONFORMANCE_CLIENT_SUITE  Client test suite (default: "all"; options: all, core, extensions, auth, metadata, sep-835; stable track only)
- *   CONFORMANCE_VERBOSE       Set to "true" for verbose output
+ *   CONFORMANCE_PORT            Port for the test server (default: 3000)
+ *   CONFORMANCE_SPEC_VERSION    Run only this revision's leg, or run a single
+ *                               scenario at this revision (e.g. 2025-11-25)
+ *   CONFORMANCE_SERVER_SUITE    Server suite for each leg (default: "all"; options: all, active, pending, draft)
+ *   CONFORMANCE_CLIENT_SUITE    Client suite for each leg (default: "all"; options: all, core, extensions, backcompat, auth, metadata, sep-835, draft)
+ *   CONFORMANCE_CLIENT_TIMEOUT  Per-scenario client timeout in ms (default: 120000)
+ *   CONFORMANCE_VERBOSE         Set to "true" for verbose output
  *
  * Prerequisites:
  *   - Node.js (for @modelcontextprotocol/conformance)
- *   - npm install (installs both pinned conformance tool versions)
+ *   - npm install (installs the pinned conformance tool)
  *   - composer install (PHP dependencies)
  *
  * Upgrading the conformance tool:
- *   - Update the version in package.json (stable pin and/or the
- *     "conformance-draft" alias pin)
- *   - Run `npm install`
- *   - Re-curate the baseline file tied to the bumped pin
+ *   - Update the version in package.json and run `npm install`
+ *   - Re-check SPEC_VERSION_LEGS and REQUIREMENT_SETS against the new tool
+ *     (`npx conformance list`, `npx conformance list --help`)
+ *   - Re-curate conformance-baseline.yml from real runs
  */
 
 declare(strict_types=1);
 
 $port = (int) ($_SERVER['CONFORMANCE_PORT'] ?? getenv('CONFORMANCE_PORT') ?: '3000');
 $verbose = ($_SERVER['CONFORMANCE_VERBOSE'] ?? getenv('CONFORMANCE_VERBOSE') ?: 'false') === 'true';
+$specVersionFilter = $_SERVER['CONFORMANCE_SPEC_VERSION'] ?? getenv('CONFORMANCE_SPEC_VERSION') ?: null;
 
-// Server and client have different suite namespaces — use separate env vars with
-// correct per-mode defaults per the conformance tool documentation.
-// Server suites: active (default), all, pending
-// Client suites: all (default), core, extensions, auth, metadata, sep-835
-$serverSuite = $_SERVER['CONFORMANCE_SERVER_SUITE'] ?? getenv('CONFORMANCE_SERVER_SUITE') ?: 'active';
-$clientSuite = $_SERVER['CONFORMANCE_CLIENT_SUITE'] ?? getenv('CONFORMANCE_CLIENT_SUITE') ?: 'all';
+// Server and client have different suite namespaces, so each has its own
+// env var. `all` is the default on both sides: it includes the scenarios the
+// tool marks pending (its own reference fixture cannot pass them yet) and the
+// extension scenarios, which this SDK implements and so gates on. Names are
+// lowercased here because the tool lowercases --suite itself, and legArgs()
+// must compare the same name the tool will use.
+$serverSuite = strtolower($_SERVER['CONFORMANCE_SERVER_SUITE'] ?? getenv('CONFORMANCE_SERVER_SUITE') ?: 'all');
+$clientSuite = strtolower($_SERVER['CONFORMANCE_CLIENT_SUITE'] ?? getenv('CONFORMANCE_CLIENT_SUITE') ?: 'all');
+$clientTimeout = (int) ($_SERVER['CONFORMANCE_CLIENT_TIMEOUT'] ?? getenv('CONFORMANCE_CLIENT_TIMEOUT') ?: '120000');
 
-// Draft client scenarios that exercise 2026-07-28 behavior but are NOT
-// selected by `--suite draft` (the draft suite only includes scenarios
-// whose source.introducedIn is the 2026-07-28 draft revision;
-// auth/pre-registration predates it, so it lives in the stable suite's
-// namespace). The aggregate `draft` and `client-draft` gates run each of
-// these explicitly after the suite so the strict draft-track behavior they
-// cover is actually evaluated: auth/pre-registration is the only scenario
-// that exercises the SDK's default Authorization Server Binding (the
-// draft-track everything-client binds the scenario's pre-registered
-// credentials to the `issuer` the tool supplies since 0.2.0-alpha.12,
-// upstream #423). It carried a draft-baseline entry until that bump; it now
-// passes 14/14, and a regression here fails CI like any other. Keep this
-// list in sync with any draft-baseline client entries that fall outside
-// the draft suite; re-check at every draft-pin bump.
-const DRAFT_CLIENT_EXTRA_SCENARIOS = ['auth/pre-registration'];
-
-// Draft SERVER scenarios that the tool registers in its `pending` suite (not
-// `draft`), so `--suite draft` never runs them: the SEP-2663 Tasks extension
-// scenarios. everything-server.php exposes the fixtures they need (greet,
-// slow_compute, failing_job, protocol_error_job, confirm_delete, multi_input,
-// test_tool_with_task) via enableTasks(); the aggregate `server-draft`/`draft`
-// gates run each explicitly so they are actually evaluated against the draft
-// baseline. Of the ten: NINE pass (tasks-mrtr-composition since the
-// test_tool_with_task fixture opted into taskInputMode: pre-task — the
-// SEP-2322-rounds-then-mint composition), and tasks-status-notifications is
-// SKIPPED by the tool itself (0 checks — it is pending the tool's
-// subscriptions/listen rewrite). Keep this list in sync with the tool's
-// `pending` Tasks scenarios at each pin bump.
-const DRAFT_SERVER_EXTRA_SCENARIOS = [
-    'tasks-lifecycle',
-    'tasks-capability-negotiation',
-    'tasks-wire-fields',
-    'tasks-request-state-removal',
-    'tasks-mrtr-input',
-    'tasks-request-headers',
-    'tasks-dispatch-and-envelope',
-    'tasks-status-notifications',
-    'tasks-required-task-error',
-    'tasks-mrtr-composition',
+// The spec revisions each side is run at, newest first: every dated revision
+// the pinned tool models (it has no 2024-11-05 entry). The value is the
+// --spec-version passed to the tool. The latest release runs WITHOUT
+// --spec-version on purpose: only a version-less run includes the extension
+// scenarios (Tasks, Skills, the client_credentials / enterprise-managed /
+// DPoP / WIF auth profiles), which are off the spec timeline and run at the
+// latest release's wire; a dated --spec-version leaves them out. At the next
+// pin bump, check that the tool's latest release is still the key below.
+const SPEC_VERSION_LEGS = [
+    '2026-07-28' => null,
+    '2025-11-25' => '2025-11-25',
+    '2025-06-18' => '2025-06-18',
+    '2025-03-26' => '2025-03-26',
 ];
+
+// The frozen requirement sets the pinned tool ships (requirements/*.yaml):
+// what each revision requires, as SEP-1730 tier scoring counts it. Only the
+// scenarios a set requires decide its exit code; extension and
+// added-after-release scenarios run and are reported as not scored.
+const REQUIREMENT_SETS = ['2026-07-28', '2025-11-25'];
 
 $conformanceDir = __DIR__;
 $projectDir = dirname($conformanceDir);
 $baseline = $conformanceDir . DIRECTORY_SEPARATOR . 'conformance-baseline.yml';
-$draftBaseline = $conformanceDir . DIRECTORY_SEPARATOR . 'conformance-draft-baseline.yml';
 $serverScript = $conformanceDir . DIRECTORY_SEPARATOR . 'everything-server.php';
 $clientScript = $conformanceDir . DIRECTORY_SEPARATOR . 'everything-client.php';
 $phpBinary = PHP_BINARY;
@@ -131,39 +118,66 @@ if (function_exists('pcntl_signal')) {
 $mode = $argv[1] ?? 'all';
 $scenario = $argv[2] ?? null;
 
+if ($specVersionFilter !== null && !array_key_exists($specVersionFilter, SPEC_VERSION_LEGS)) {
+    fwrite(STDERR, "ERROR: CONFORMANCE_SPEC_VERSION must be one of: " . implode(', ', array_keys(SPEC_VERSION_LEGS)) . "\n");
+    exit(1);
+}
+
 chdir($projectDir);
+
+$results = [];
 
 switch ($mode) {
     case 'server':
         $conformanceCmd = resolveConformanceTool($projectDir, '@modelcontextprotocol' . DIRECTORY_SEPARATOR . 'conformance');
-        exit(runServerTests($port, $serverSuite, $scenario, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess));
+        if ($scenario !== null) {
+            exit(runServerTests($port, singleScenarioArgs($conformanceCmd, 'server', $scenario, $specVersionFilter), $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess));
+        }
+        $exitCode = runServerLegs($port, $serverSuite, $specVersionFilter, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess, $results);
+        printLegSummary($results);
+        exit($exitCode);
 
     case 'client':
         $conformanceCmd = resolveConformanceTool($projectDir, '@modelcontextprotocol' . DIRECTORY_SEPARATOR . 'conformance');
-        exit(runClientTests($clientSuite, $scenario, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd));
+        if ($scenario !== null) {
+            exit(runClientTests(singleScenarioArgs($conformanceCmd, 'client', $scenario, $specVersionFilter), $clientTimeout, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd));
+        }
+        $exitCode = runClientLegs($clientSuite, $specVersionFilter, $clientTimeout, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd, $results);
+        printLegSummary($results);
+        exit($exitCode);
 
     case 'all':
         $conformanceCmd = resolveConformanceTool($projectDir, '@modelcontextprotocol' . DIRECTORY_SEPARATOR . 'conformance');
-        $serverExit = runServerTests($port, $serverSuite, $scenario, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess);
-        $clientExit = runClientTests($clientSuite, $scenario, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd);
+        $serverExit = runServerLegs($port, $serverSuite, $specVersionFilter, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess, $results);
+        $clientExit = runClientLegs($clientSuite, $specVersionFilter, $clientTimeout, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd, $results);
+        printLegSummary($results);
         exit($serverExit !== 0 ? $serverExit : $clientExit);
 
-    case 'server-draft':
-        $conformanceCmd = resolveConformanceTool($projectDir, 'conformance-draft');
-        exit(runServerDraftTests($port, $scenario, $verbose, $draftBaseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess));
-
-    case 'client-draft':
-        $conformanceCmd = resolveConformanceTool($projectDir, 'conformance-draft');
-        exit(runClientDraftTests($scenario, $verbose, $draftBaseline, $clientScript, $phpBinary, $conformanceCmd));
-
-    case 'draft':
-        $conformanceCmd = resolveConformanceTool($projectDir, 'conformance-draft');
-        $serverExit = runServerDraftTests($port, $scenario, $verbose, $draftBaseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess);
-        $clientExit = runClientDraftTests($scenario, $verbose, $draftBaseline, $clientScript, $phpBinary, $conformanceCmd);
-        exit($serverExit !== 0 ? $serverExit : $clientExit);
+    case 'requirements':
+        // No baseline here on purpose. The tool scores a requirement set on its
+        // own terms (only required scenarios decide the exit code, a baselined
+        // failure still counts against the set) and prints the not-scored
+        // breakdown only on that path: with --expected-failures it exits
+        // through the baseline check instead.
+        $conformanceCmd = resolveConformanceTool($projectDir, '@modelcontextprotocol' . DIRECTORY_SEPARATOR . 'conformance');
+        $exitCode = 0;
+        foreach (REQUIREMENT_SETS as $revision) {
+            $label = "requirements $revision";
+            echo "\n=== Server conformance: $label ===\n";
+            $results["server, $label"] = runServerTests($port, ['--requirements', $revision], $verbose, null, $serverScript, $phpBinary, $conformanceCmd, $serverProcess);
+            echo "\n=== Client conformance: $label ===\n";
+            $results["client, $label"] = runClientTests(['--requirements', $revision], $clientTimeout, $verbose, null, $clientScript, $phpBinary, $conformanceCmd);
+        }
+        foreach ($results as $code) {
+            if ($code !== 0 && $exitCode === 0) {
+                $exitCode = $code;
+            }
+        }
+        printLegSummary($results);
+        exit($exitCode);
 
     default:
-        fwrite(STDERR, "Usage: php conformance/run-conformance.php [server|client|all|server-draft|client-draft|draft] [scenario]\n");
+        fwrite(STDERR, "Usage: php conformance/run-conformance.php [server|client|all|requirements] [scenario]\n");
         exit(1);
 }
 
@@ -171,9 +185,9 @@ switch ($mode) {
 
 /**
  * Resolve a locally-installed conformance tool (pinned in package.json) to a
- * shell-ready command. Both pins declare the same "conformance" bin name, so
- * node_modules/.bin cannot hold them simultaneously — instead the entry
- * script is read from each package's own manifest and run through node.
+ * shell-ready command. The entry script is read from the package's own
+ * manifest and run through node, which avoids the platform-specific
+ * node_modules/.bin shims (a .cmd wrapper on Windows).
  */
 function resolveConformanceTool(string $projectDir, string $packageDirName): string
 {
@@ -204,8 +218,8 @@ function resolveConformanceTool(string $projectDir, string $packageDirName): str
 function startServer(int $port, string $serverScript, string $phpBinary, &$serverProcess): void
 {
     // Check for port conflicts, tolerating the brief window in which a
-    // just-stopped server releases its socket. The draft aggregate starts and
-    // stops a server per scenario back-to-back; even after stopServer() has
+    // just-stopped server releases its socket. The leg matrix starts and
+    // stops a server per leg back-to-back; even after stopServer() has
     // signalled the whole process tree, the OS may take a moment to free the
     // listening socket. Poll for a few seconds before giving up so a genuine
     // external conflict still fails, but our own teardown lag does not.
@@ -395,7 +409,7 @@ function startWindowsMultiWorkerServer(int $port, string $serverScript, string $
 
     foreach ($backendPorts as $backendPort) {
         // Tolerate our own teardown lag, exactly like the $port check in
-        // startServer(): the draft aggregate restarts the server per scenario
+        // startServer(): the leg matrix restarts the server per leg
         // back-to-back and the OS may take a moment to free each socket.
         $waited = 0;
         while (($conn = @fsockopen('127.0.0.1', $backendPort, $errno, $errstr, 1)) !== false) {
@@ -576,12 +590,189 @@ function posixAlive(int $pid): bool
     return $code === 0;
 }
 
-function runServerTests(
+/**
+ * The tool arguments for one named scenario.
+ *
+ * Without CONFORMANCE_SPEC_VERSION the tool picks the revision itself: the
+ * latest release when the scenario applies there, otherwise the newest
+ * revision it applies to. With it, the run honors exactly that revision:
+ *
+ *   - A dated older revision becomes `--spec-version X`.
+ *   - The latest release (mapped to null in SPEC_VERSION_LEGS) needs two
+ *     cases. An extension scenario runs version-less, because a dated
+ *     `--spec-version` makes the tool skip it, and extension scenarios run
+ *     at the latest release's wire anyway. Any other scenario gets the
+ *     explicit `--spec-version`: version-less, the tool would quietly run a
+ *     legacy-only scenario at an older revision instead. Explicit, it
+ *     reports the scenario as SKIPPED (not applicable at that revision).
+ *
+ * @param 'server'|'client' $side
+ * @return list<string>
+ */
+function singleScenarioArgs(string $conformanceCmd, string $side, string $scenario, ?string $specVersion): array
+{
+    $args = ['--scenario', $scenario];
+    if ($specVersion === null) {
+        return $args;
+    }
+    // array_key_exists, not ??: the latest release maps to null on purpose,
+    // and ?? would treat that null as missing.
+    $toolVersion = array_key_exists($specVersion, SPEC_VERSION_LEGS)
+        ? SPEC_VERSION_LEGS[$specVersion]
+        : $specVersion;
+    if ($toolVersion === null) {
+        if (isExtensionScenario($conformanceCmd, $side, $scenario)) {
+            return $args;
+        }
+        $toolVersion = $specVersion;
+    }
+    return [...$args, '--spec-version', $toolVersion];
+}
+
+/**
+ * Whether the pinned tool tags a scenario as an extension scenario (off the
+ * spec timeline), read from its `list` output (`  - <name> [extension]`). If
+ * the listing cannot be read, the answer is false, so the caller passes an
+ * explicit `--spec-version`: at worst the tool skips the scenario visibly,
+ * never runs it at the wrong revision.
+ *
+ * @param 'server'|'client' $side
+ */
+function isExtensionScenario(string $conformanceCmd, string $side, string $scenario): bool
+{
+    exec($conformanceCmd . ' list --' . $side . ' 2>&1', $output, $exitCode);
+    if ($exitCode !== 0) {
+        return false;
+    }
+    $pattern = '/^\s*-\s+' . preg_quote($scenario, '/') . '\s+\[extension\]\s*$/';
+    foreach ($output as $line) {
+        if (preg_match($pattern, $line) === 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * The legs to run: every entry of SPEC_VERSION_LEGS, or only the one named by
+ * CONFORMANCE_SPEC_VERSION.
+ *
+ * @return array<string, string|null>
+ */
+function selectedLegs(?string $specVersionFilter): array
+{
+    if ($specVersionFilter === null) {
+        return SPEC_VERSION_LEGS;
+    }
+    return [$specVersionFilter => SPEC_VERSION_LEGS[$specVersionFilter]];
+}
+
+/**
+ * The tool arguments for one leg of the matrix.
+ *
+ * A dated leg passes `--spec-version`. The latest-release leg (null in
+ * SPEC_VERSION_LEGS) runs version-less so the extension scenarios are
+ * included, but only for a suite where that is safe. Version-less, the
+ * tool retargets a suite with nothing at the latest release (and no
+ * extension scenarios) to whatever older revision its scenarios live at,
+ * such as client `backcompat` to 2025-03-26, and the leg would then report
+ * that revision's results under the latest release's label. Two suites can
+ * never be retargeted: `all`, which always holds latest-release scenarios,
+ * and client `extensions`, which holds only extension scenarios. Every
+ * other suite gets an explicit `--spec-version`, which keeps the leg on the
+ * latest release but drops that suite's extension scenarios; a note says so.
+ *
+ * @param 'server'|'client' $side
+ * @return list<string>
+ */
+function legArgs(string $side, string $suite, string $label, ?string $toolVersion): array
+{
+    $args = ['--suite', $suite];
+    if ($toolVersion !== null) {
+        return [...$args, '--spec-version', $toolVersion];
+    }
+    if ($suite === 'all' || ($side === 'client' && $suite === 'extensions')) {
+        return $args;
+    }
+    echo "Note: suite '$suite' runs this leg with an explicit --spec-version $label, so the tool cannot retarget it to an older revision. Extension scenarios run on this leg only with the suite 'all'" . ($side === 'client' ? " or 'extensions'" : '') . ".\n";
+    return [...$args, '--spec-version', $label];
+}
+
+/**
+ * Run the server side at every selected revision. A fresh server is started
+ * for each leg so no file-backed state (sessions, task store, subscription
+ * bus) carries from one leg into the next. Every leg runs even after one
+ * fails; the first non-zero exit code is returned.
+ *
+ * @param array<string, int> $results Exit code per leg, appended to
+ */
+function runServerLegs(
     int $port,
     string $suite,
-    ?string $scenario,
+    ?string $specVersionFilter,
     bool $verbose,
     string $baseline,
+    string $serverScript,
+    string $phpBinary,
+    string $conformanceCmd,
+    &$serverProcess,
+    array &$results
+): int {
+    $exitCode = 0;
+    foreach (selectedLegs($specVersionFilter) as $label => $toolVersion) {
+        echo "\n=== Server conformance: $label (suite: $suite) ===\n";
+        $args = legArgs('server', $suite, $label, $toolVersion);
+        $legExit = runServerTests($port, $args, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess);
+        $results["server, $label"] = $legExit;
+        if ($legExit !== 0 && $exitCode === 0) {
+            $exitCode = $legExit;
+        }
+    }
+    return $exitCode;
+}
+
+/**
+ * Run the client side at every selected revision. Every leg runs even after
+ * one fails; the first non-zero exit code is returned.
+ *
+ * @param array<string, int> $results Exit code per leg, appended to
+ */
+function runClientLegs(
+    string $suite,
+    ?string $specVersionFilter,
+    int $timeout,
+    bool $verbose,
+    string $baseline,
+    string $clientScript,
+    string $phpBinary,
+    string $conformanceCmd,
+    array &$results
+): int {
+    $exitCode = 0;
+    foreach (selectedLegs($specVersionFilter) as $label => $toolVersion) {
+        echo "\n=== Client conformance: $label (suite: $suite) ===\n";
+        $args = legArgs('client', $suite, $label, $toolVersion);
+        $legExit = runClientTests($args, $timeout, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd);
+        $results["client, $label"] = $legExit;
+        if ($legExit !== 0 && $exitCode === 0) {
+            $exitCode = $legExit;
+        }
+    }
+    return $exitCode;
+}
+
+/**
+ * One server run of the tool: start everything-server.php, run the tool with
+ * the given selection arguments (--suite / --spec-version / --scenario /
+ * --requirements), stop the server. A null $baseline omits --expected-failures.
+ *
+ * @param list<string> $selection
+ */
+function runServerTests(
+    int $port,
+    array $selection,
+    bool $verbose,
+    ?string $baseline,
     string $serverScript,
     string $phpBinary,
     string $conformanceCmd,
@@ -589,20 +780,16 @@ function runServerTests(
 ): int {
     startServer($port, $serverScript, $phpBinary, $serverProcess);
 
-    echo "\n=== Running server conformance tests (suite: $suite) ===\n\n";
-
     $cmd = sprintf(
-        '%s server --url %s --expected-failures %s',
+        '%s server --url %s',
         $conformanceCmd,
-        escapeshellarg("http://localhost:$port"),
-        escapeshellarg($baseline)
+        escapeshellarg("http://localhost:$port")
     );
-
-    if ($scenario !== null) {
-        // --scenario and --suite are alternatives; omit suite for single-scenario runs
-        $cmd .= ' --scenario ' . escapeshellarg($scenario);
-    } else {
-        $cmd .= ' --suite ' . escapeshellarg($suite);
+    if ($baseline !== null) {
+        $cmd .= ' --expected-failures ' . escapeshellarg($baseline);
+    }
+    foreach ($selection as $arg) {
+        $cmd .= ' ' . escapeshellarg($arg);
     }
     if ($verbose) {
         $cmd .= ' --verbose';
@@ -615,42 +802,38 @@ function runServerTests(
     return $exitCode;
 }
 
+/**
+ * One client run of the tool: the tool starts its own mock server per
+ * scenario and spawns everything-client.php against it. A null $baseline
+ * omits --expected-failures.
+ *
+ * @param list<string> $selection
+ */
 function runClientTests(
-    string $suite,
-    ?string $scenario,
+    array $selection,
+    int $timeout,
     bool $verbose,
-    string $baseline,
+    ?string $baseline,
     string $clientScript,
     string $phpBinary,
     string $conformanceCmd
 ): int {
-    echo "\n=== Running client conformance tests (suite: $suite) ===\n\n";
-
     // Build the command string that the conformance tool will execute.
     // Do not escapeshellarg the individual parts — the whole string gets
     // escaped once when passed as --command to the conformance tool below.
     $clientCommand = "$phpBinary $clientScript";
 
-    // Tell the everything-client which track it is validating. The draft
-    // track runs the SDK's spec-aligned defaults (e.g. mandatory issuer
-    // binding for pre-registered credentials); the stable track opts into
-    // the published-spec legacy behaviors those scenarios assume.
-    if ($suite === 'draft') {
-        $clientCommand .= ' --track=draft';
-    }
-
     $cmd = sprintf(
-        '%s client --command %s --expected-failures %s',
+        '%s client --command %s --timeout %d',
         $conformanceCmd,
         escapeshellarg($clientCommand),
-        escapeshellarg($baseline)
+        $timeout
     );
-
-    if ($scenario !== null) {
-        // --scenario and --suite are alternatives; omit suite for single-scenario runs
-        $cmd .= ' --scenario ' . escapeshellarg($scenario);
-    } else {
-        $cmd .= ' --suite ' . escapeshellarg($suite);
+    if ($baseline !== null) {
+        $cmd .= ' --expected-failures ' . escapeshellarg($baseline);
+    }
+    foreach ($selection as $arg) {
+        $cmd .= ' ' . escapeshellarg($arg);
     }
     if ($verbose) {
         $cmd .= ' --verbose';
@@ -662,75 +845,18 @@ function runClientTests(
 }
 
 /**
- * Run the draft client gate: the draft suite, plus every draft-relevant
- * scenario the suite omits (DRAFT_CLIENT_EXTRA_SCENARIOS), so those scenarios
- * (and any baseline entry among them) are actually evaluated: a regression
- * or a stale entry fails CI instead of going unnoticed.
+ * Print one line per leg, so a failure deep in a long matrix run is easy to
+ * find. Skipped when only a single leg ran.
  *
- * A single explicit scenario request (e.g. `client-draft auth/pre-registration`)
- * runs only that scenario and skips the extras — the caller asked for one thing.
- * The aggregate run (no scenario) returns the first non-zero exit code across
- * the suite and the extras, so any regression or stale entry propagates.
+ * @param array<string, int> $results
  */
-/**
- * Run the draft server gate: the draft suite, plus every Tasks scenario the
- * suite omits (DRAFT_SERVER_EXTRA_SCENARIOS, registered in the tool's
- * `pending` suite), so those scenarios — and any baseline entry among them —
- * are actually evaluated. Without this the SEP-2663 Tasks scenarios would
- * never run under `composer conformance-draft`.
- *
- * A single explicit scenario request runs only that scenario and skips the
- * extras. The aggregate run returns the first non-zero exit code across the
- * suite and the extras, so any regression or stale baseline entry propagates.
- */
-function runServerDraftTests(
-    int $port,
-    ?string $scenario,
-    bool $verbose,
-    string $baseline,
-    string $serverScript,
-    string $phpBinary,
-    string $conformanceCmd,
-    &$serverProcess
-): int {
-    if ($scenario !== null) {
-        return runServerTests($port, 'draft', $scenario, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess);
+function printLegSummary(array $results): void
+{
+    if (count($results) < 2) {
+        return;
     }
-
-    $exitCode = runServerTests($port, 'draft', null, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess);
-
-    foreach (DRAFT_SERVER_EXTRA_SCENARIOS as $extraScenario) {
-        echo "\n=== Running draft Tasks scenario omitted by the draft suite: $extraScenario ===\n";
-        $extraExit = runServerTests($port, 'draft', $extraScenario, $verbose, $baseline, $serverScript, $phpBinary, $conformanceCmd, $serverProcess);
-        if ($extraExit !== 0 && $exitCode === 0) {
-            $exitCode = $extraExit;
-        }
+    echo "\n=== Conformance legs ===\n";
+    foreach ($results as $leg => $code) {
+        echo ($code === 0 ? '  PASS  ' : "  FAIL  ") . $leg . ($code === 0 ? '' : " (exit $code)") . "\n";
     }
-
-    return $exitCode;
-}
-
-function runClientDraftTests(
-    ?string $scenario,
-    bool $verbose,
-    string $baseline,
-    string $clientScript,
-    string $phpBinary,
-    string $conformanceCmd
-): int {
-    if ($scenario !== null) {
-        return runClientTests('draft', $scenario, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd);
-    }
-
-    $exitCode = runClientTests('draft', null, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd);
-
-    foreach (DRAFT_CLIENT_EXTRA_SCENARIOS as $extraScenario) {
-        echo "\n=== Running draft-baselined client scenario omitted by the draft suite: $extraScenario ===\n";
-        $extraExit = runClientTests('draft', $extraScenario, $verbose, $baseline, $clientScript, $phpBinary, $conformanceCmd);
-        if ($extraExit !== 0 && $exitCode === 0) {
-            $exitCode = $extraExit;
-        }
-    }
-
-    return $exitCode;
 }

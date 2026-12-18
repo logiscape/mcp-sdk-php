@@ -1639,11 +1639,9 @@ class ServerSession extends BaseSession {
      * OBJECT (e.g. `{"sampling": {}}`), per the SEP-2575 final text, the
      * draft schema's canonical example
      * (`MissingRequiredClientCapabilityError/missing-elicitation-capability.json`),
-     * and the TypeScript SDK v2 types. Note: the pinned draft conformance
-     * tool (0.2.0-alpha.7) asserts a string array instead — a known
-     * upstream tool bug (now contradicting the tool's own vendored draft
-     * schema and its SEP-2663 Tasks scenario), documented in
-     * conformance/conformance-draft-baseline.yml; the official text wins.
+     * and the TypeScript SDK v2 types. (Early 0.2.0-alpha conformance
+     * builds asserted a string array instead, contradicting the tool's own
+     * vendored schema; the official text wins.)
      *
      * @param string[] $requiredCapabilities Capability names (e.g. ['sampling'])
      * @throws \Mcp\Shared\McpError When the current request selected the modern era.

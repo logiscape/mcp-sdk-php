@@ -21,8 +21,8 @@ link to them freely.
 
 | Document | What it covers |
 | --- | --- |
-| [testing.md](testing.md) | The canonical test-stack reference: PHPUnit, PHPStan, both conformance tracks, MCP Inspector / Claude Code / OpenAI harnesses. |
-| [../conformance/README.md](../conformance/README.md) | How the dual-track conformance harness works, baseline curation, and the no-shortcuts rule. |
+| [testing.md](testing.md) | The canonical test-stack reference: PHPUnit, PHPStan, the conformance suite at every spec revision, MCP Inspector / Claude Code / OpenAI harnesses. |
+| [../conformance/README.md](../conformance/README.md) | How the conformance harness works, baseline curation, and the no-shortcuts rule. |
 | [dependency-policy.md](dependency-policy.md) | How dependencies are declared, bumped, and retired. |
 | [labels.md](labels.md) | Issue labels, aligned with the MCP SDK Working Group conventions. |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Local setup, coding standards, versioning policy, review flow. |

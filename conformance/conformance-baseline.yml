@@ -1,21 +1,45 @@
 # MCP Conformance Baseline
 #
-# Lists expected failures with root causes. The conformance tool uses this
-# to distinguish regressions (previously-passing tests that fail) from known
-# limitations (tests that have never passed).
+# Expected failures for the pinned conformance tool (package.json), across
+# every leg the runner drives: server and client, each at 2026-07-28 (with
+# the extension scenarios), 2025-11-25, 2025-06-18 and 2025-03-26. The tool
+# reports an entry as stale only when its scenario or check demonstrably
+# passes, so an entry for a scenario that one leg does not run never trips
+# that leg.
 #
-# Each entry documents WHY the test fails so SDK fixes can be targeted in future updates.
+# Every entry documents WHY it fails, and is either tracked for a fix or
+# marked not pursuing. The no-shortcut rule in conformance/README.md
+# applies: an entry is acceptable only for an optional or extension feature
+# the SDK does not yet implement, never to hide an SDK bug.
 #
-# Last updated: 2026-06-12
-# Conformance tool version: 0.1.16
+# Entries name a single check (`<scenario>:<check-id>`) rather than a whole
+# scenario wherever possible, so the checks a scenario still passes stay
+# enforced.
 #
-# Both lists are empty: the stable track passes 100% of its scenarios.
-# v2's authorization hardening closed the last three client entries —
-# the client_credentials grant (private_key_jwt with ES256/RS256
-# assertions, and client_secret_basic) and the SEP-990 cross-app-access
-# flow (RFC 8693 token exchange at the IdP + RFC 7523 jwt-bearer at the
-# authorization server).
+# Last updated: 2026-12-18
+# Conformance tool version: 0.2.0
+#
+# Every scenario that a revision requires passes: `composer
+# conformance-requirements` is 100% scored for 2026-07-28 and 2025-11-25 on
+# both the server and the client side. All entries below are optional
+# extension auth profiles, which SEP-1730 does not score.
 
 server: []
 
-client: []
+client:
+  # DPoP (SEP-1932, RFC 9449 sender-constrained tokens) is not implemented:
+  # the client requests and presents Bearer tokens, so it sends no DPoP
+  # proofs and never meets a use_dpop_nonce challenge. Tracked in ROADMAP.md,
+  # "Advanced OAuth profiles: DPoP and Workload Identity Federation".
+  - auth/dpop:sep-1932-client-token-request-proof
+  - auth/dpop:sep-1932-client-dpop-auth-scheme
+  - auth/dpop:sep-1932-client-fresh-proof
+  - auth/dpop-nonce:sep-1932-client-token-request-proof
+  - auth/dpop-nonce:sep-1932-client-dpop-auth-scheme
+  - auth/dpop-nonce:sep-1932-client-fresh-proof
+  - auth/dpop-nonce:sep-1932-client-as-nonce
+  - auth/dpop-nonce:sep-1932-client-rs-nonce
+  # Workload Identity Federation (SEP-1933) is not implemented: the client
+  # has no way to present a workload JWT through the jwt-bearer grant, so it
+  # falls back to the authorization-code flow. Same ROADMAP.md item.
+  - auth/wif-jwt-bearer:wif-grant-type

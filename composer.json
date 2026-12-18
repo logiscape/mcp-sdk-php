@@ -31,11 +31,9 @@
         "test": "phpunit",
         "analyse": "phpstan analyse",
         "check": ["@test", "@analyse"],
-        "conformance": "@php conformance/run-conformance.php",
-        "conformance-server": "@php conformance/run-conformance.php server",
-        "conformance-client": "@php conformance/run-conformance.php client",
-        "conformance-draft": "@php conformance/run-conformance.php draft",
-        "conformance-draft-server": "@php conformance/run-conformance.php server-draft",
-        "conformance-draft-client": "@php conformance/run-conformance.php client-draft"
+        "conformance": ["Composer\\Config::disableProcessTimeout", "@php conformance/run-conformance.php"],
+        "conformance-server": ["Composer\\Config::disableProcessTimeout", "@php conformance/run-conformance.php server"],
+        "conformance-client": ["Composer\\Config::disableProcessTimeout", "@php conformance/run-conformance.php client"],
+        "conformance-requirements": ["Composer\\Config::disableProcessTimeout", "@php conformance/run-conformance.php requirements"]
     }
 }

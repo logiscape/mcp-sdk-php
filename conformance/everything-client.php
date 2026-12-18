@@ -79,22 +79,32 @@ if ($argc < 2) {
 }
 $serverUrl = $argv[$argc - 1];
 
-// Which conformance track spawned us (run-conformance.php appends
-// --track=draft for the draft tool). The draft track validates the
-// 2026-07-28 draft and runs the SDK's spec-aligned defaults; the stable
-// track validates the published spec, where scenarios supply pre-registered
-// credentials without issuer context (the AS issuer is a runtime-chosen
-// localhost port), so it opts into the SDK's explicit 2025-11-25 legacy
-// compatibility for unbound credentials. See conformance/README.md and the
-// auth/pre-registration entry in conformance-draft-baseline.yml for the
-// full issuer-binding context.
-$track = 'stable';
-foreach ($argv as $arg) {
-    if (str_starts_with($arg, '--track=')) {
-        $track = substr($arg, strlen('--track='));
-    }
+// Authorization Server Binding. Every scenario runs the SDK's default:
+// pre-registered credentials are bound to the `issuer` of the authorization
+// server that issued them, which the tool supplies in the scenario context
+// (auth/pre-registration has done so at every revision since our upstream
+// PR #423). The extension scenarios below still supply pre-registered
+// credentials with NO `issuer` (the mock AS runs on a port chosen at run
+// time, so only the tool can supply it), and under the default
+// binding the SDK correctly refuses them. For exactly these scenarios the
+// client opts into the SDK's explicit, documented legacy compatibility
+// (OAuthConfiguration $allowUnboundClientCredentials) so their real
+// subject, the grant flow itself, is still exercised. The gap is reported
+// upstream; when the tool starts supplying `issuer` for one of them, the
+// guard below fails that scenario so its entry is removed here and the
+// default binding takes over.
+const UNBOUND_CREDENTIAL_SCENARIOS = [
+    'auth/client-credentials-jwt',
+    'auth/client-credentials-basic',
+    'auth/enterprise-managed-authorization',
+    'auth/wif-jwt-bearer',
+];
+$allowUnboundCredentials = in_array($scenario, UNBOUND_CREDENTIAL_SCENARIOS, true);
+if ($allowUnboundCredentials && isset($context['issuer'])) {
+    fwrite(STDERR, "FAILED: the tool now supplies an issuer for '{$scenario}'; remove it from UNBOUND_CREDENTIAL_SCENARIOS in conformance/everything-client.php so the default Authorization Server Binding applies\n");
+    exit(1);
 }
-define('CONFORMANCE_ALLOW_UNBOUND_CREDENTIALS', $track !== 'draft');
+define('CONFORMANCE_ALLOW_UNBOUND_CREDENTIALS', $allowUnboundCredentials);
 
 fwrite(STDERR, "Scenario: {$scenario}\n");
 fwrite(STDERR, "Server URL: {$serverUrl}\n");
@@ -128,8 +138,7 @@ function connectToServerNoSse(string $serverUrl): ClientSession
 /**
  * The modern wire version for forced-modern (2026-07-28) scenarios:
  * MCP_CONFORMANCE_PROTOCOL_VERSION when the runner provides it, otherwise
- * the dated stateless revision (what the alpha.3+ conformance tool speaks;
- * the pre-rename DRAFT-2026-v1 draft identifier is retired).
+ * the dated stateless revision.
  */
 function conformanceModernWireVersion(): string
 {
@@ -377,13 +386,8 @@ function scenarioElicitationClientDefaults(string $serverUrl): void
 // passes schemas through verbatim and never dereferences, so this scenario
 // only needs the connect + tools/list flow.
 //
-// As of draft pin 0.2.0-alpha.7 this scenario is an EXPECTED FAILURE
-// (see conformance-draft-baseline.yml): upstream #347 made the mock answer
-// server/discover advertising 2026-07-28, but its TS-SDK stateful transport
-// rejects that version, so the spec-correct auto-mode client (which adopts
-// the advertised version) is 400'd on tools/list. Left exercising the real
-// 'auto' connect path on purpose — the failure is the documented upstream
-// inconsistency, not an SDK shortcut.
+// Deliberately exercises the real 'auto' connect path (server/discover
+// probe, adopting the advertised version) rather than forcing an era.
 // ---------------------------------------------------------------------------
 
 function scenarioJsonSchemaRefNoDeref(string $serverUrl): void
@@ -461,9 +465,7 @@ function scenarioJsonSchemaPreservation(string $serverUrl): void
 // client just attempted (upstream #331 retired the DRAFT-2026-v1 retry
 // identifier). That is fine: the spec's select-and-continue rule has no
 // already-attempted exclusion, so negotiate() performs its single
-// corrective retry with the advertised version and the scenario passes
-// (cleared at pin 0.2.0-alpha.9 via SDK fix; see
-// conformance-draft-baseline.yml history notes).
+// corrective retry with the advertised version and the scenario passes.
 // ---------------------------------------------------------------------------
 
 function scenarioRequestMetadata(string $serverUrl): void
@@ -742,7 +744,8 @@ function scenarioClientCredentials(string $scenario, string $serverUrl, ?array $
             clientSecret: null,
             tokenEndpointAuthMethod: ClientCredentials::AUTH_METHOD_PRIVATE_KEY_JWT,
             privateKeyPem: $context['private_key_pem'],
-            signingAlgorithm: $context['signing_algorithm'] ?? 'ES256'
+            signingAlgorithm: $context['signing_algorithm'] ?? 'ES256',
+            issuer: $context['issuer'] ?? null
         );
     } else {
         if (!isset($context['client_secret'])) {
@@ -753,7 +756,8 @@ function scenarioClientCredentials(string $scenario, string $serverUrl, ?array $
         $credentials = new ClientCredentials(
             clientId: $context['client_id'],
             clientSecret: $context['client_secret'],
-            tokenEndpointAuthMethod: ClientCredentials::AUTH_METHOD_CLIENT_SECRET_BASIC
+            tokenEndpointAuthMethod: ClientCredentials::AUTH_METHOD_CLIENT_SECRET_BASIC,
+            issuer: $context['issuer'] ?? null
         );
     }
 
@@ -776,7 +780,8 @@ function scenarioClientCredentials(string $scenario, string $serverUrl, ?array $
 }
 
 // ---------------------------------------------------------------------------
-// Scenario: auth/cross-app-access-complete-flow (SEP-990)
+// Scenario: auth/enterprise-managed-authorization (SEP-990; named
+// auth/cross-app-access-complete-flow before conformance 0.2.0)
 //
 // Drives the SDK's cross-app access flow: RFC 8693 token exchange at the IdP
 // (ID token -> ID-JAG audienced at the AS), then an RFC 7523 jwt-bearer grant
@@ -801,7 +806,8 @@ function scenarioCrossAppAccess(string $scenario, string $serverUrl, ?array $con
     $credentials = new ClientCredentials(
         clientId: $context['client_id'],
         clientSecret: $context['client_secret'],
-        tokenEndpointAuthMethod: ClientCredentials::AUTH_METHOD_CLIENT_SECRET_BASIC
+        tokenEndpointAuthMethod: ClientCredentials::AUTH_METHOD_CLIENT_SECRET_BASIC,
+        issuer: $context['issuer'] ?? null
     );
 
     $crossAppAccess = new CrossAppAccessConfiguration(
@@ -843,7 +849,7 @@ try {
         'json-schema-ref-no-deref' => scenarioJsonSchemaRefNoDeref($serverUrl),
         'json-schema-2020-12-preservation' => scenarioJsonSchemaPreservation($serverUrl),
 
-        // --- 2026-07-28 draft-track transport scenarios (client side) ---
+        // --- 2026-07-28 transport scenarios (client side) ---
         'request-metadata' => scenarioRequestMetadata($serverUrl),
         'http-standard-headers' => scenarioHttpStandardHeaders($serverUrl),
         'http-custom-headers' => scenarioHttpCustomHeaders($serverUrl, $context),
@@ -854,9 +860,10 @@ try {
         'auth/client-credentials-jwt',
         'auth/client-credentials-basic' => scenarioClientCredentials($scenario, $serverUrl, $context),
 
-        // --- Cross-app access (SEP-990): RFC 8693 token exchange at the IdP
-        //     followed by an RFC 7523 jwt-bearer grant at the AS ---
-        'auth/cross-app-access-complete-flow' => scenarioCrossAppAccess($scenario, $serverUrl, $context),
+        // --- Enterprise-managed authorization (SEP-990, cross-app access):
+        //     RFC 8693 token exchange at the IdP followed by an RFC 7523
+        //     jwt-bearer grant at the AS ---
+        'auth/enterprise-managed-authorization' => scenarioCrossAppAccess($scenario, $serverUrl, $context),
 
         default => str_starts_with($scenario, 'auth/')
             ? scenarioAuth($scenario, $serverUrl, $context)

@@ -15,7 +15,7 @@ This PHP SDK implements the full MCP specification, making it easy to:
 
 This SDK offers two major advantages for the MCP and PHP developer communities:
 
-* This SDK features a 100% pass rate on the applicable required [MCP Conformance Tests](https://github.com/modelcontextprotocol/conformance) — the stable-track baseline is empty — and additionally runs the draft-track suite validating the `2026-07-28` spec update. See [Conformance Testing](conformance/README.md).
+* This SDK features a 100% pass rate on the required [MCP Conformance Tests](https://github.com/modelcontextprotocol/conformance) for both the `2026-07-28` and `2025-11-25` revisions, server and client, and runs the full suite at every spec revision the conformance tool covers. See [Conformance Testing](conformance/README.md).
 
 * The SDK can demonstrate both a functional MCP client and MCP server with a single Composer command. See the [Webclient Example](webclient/README.md).
 

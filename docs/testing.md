@@ -47,22 +47,18 @@ Runs PHPUnit followed by PHPStan. This should pass on every PR.
 
 ## 4. MCP Conformance suite
 
-Not part of `composer check` because it requires Node.js. During v2
-development the suite runs on **two independently pinned tool versions**
-(both pinned in [`package.json`](../package.json) so results are
-reproducible — each baseline file is tied to its installed version):
+Not part of `composer check` because it requires Node.js. The suite runs
+on **one pinned tool version** (`@modelcontextprotocol/conformance` in
+[`package.json`](../package.json), so results are reproducible) against
+**one baseline**, `conformance/conformance-baseline.yml`.
 
-- **Stable track** (`composer conformance`): the pinned stable tool with
-  the published-spec scenarios, gated by
-  `conformance/conformance-baseline.yml`. This is the legacy regression
-  gate; both of its baseline lists are currently empty (100% pass).
-- **Draft track** (`composer conformance-draft`): the pinned `0.2.0-alpha`
-  tool line — the upstream RC-validation track carrying the `2026-07-28`
-  draft-spec scenarios — installed under the npm alias `conformance-draft`
-  and gated by `conformance/conformance-draft-baseline.yml`. Draft
-  baseline entries carry a documented root cause and only shrink.
+One run of the tool speaks one spec revision's wire. The runner therefore
+drives each side (server, client) once per revision: `2026-07-28` (which
+also runs the extension scenarios: Tasks, Skills and the auth extension
+profiles), `2025-11-25`, `2025-06-18` and `2025-03-26`. Every baseline
+entry carries a documented root cause.
 
-Install both pinned tools once:
+Install the pinned tool once:
 
 ```bash
 npm install
@@ -71,36 +67,33 @@ npm install
 Then:
 
 ```bash
-# Stable track (published-spec scenarios)
-composer conformance              # server + client
+composer conformance               # server + client, every revision
 composer conformance-server
 composer conformance-client
+composer conformance-requirements  # tier view: the frozen 2026-07-28 and 2025-11-25 requirement sets
 
-# Draft track (2026-07-28 draft-spec scenarios)
-composer conformance-draft        # server + client
-composer conformance-draft-server
-composer conformance-draft-client
+# one revision only:
+CONFORMANCE_SPEC_VERSION=2025-11-25 composer conformance-server
 
 # single scenario:
 php conformance/run-conformance.php server tools-list
-php conformance/run-conformance.php server-draft server-stateless
+php conformance/run-conformance.php client auth/pre-registration
 ```
 
-How it works: the runner starts `conformance/everything-server.php` via
-PHP's built-in server for server scenarios — on POSIX with
-`PHP_CLI_SERVER_WORKERS` forked workers, and on Windows (where that mode
-does not exist) through several single-worker backends behind the
-connection-level proxy `conformance/connection-proxy.js`, so the
-concurrent-stream scenarios are genuinely exercised on both platforms —
-and the conformance framework
-spawns `conformance/everything-client.php` for client scenarios. The full
-mechanics, baseline-curation rules, and result interpretation are in
-[`conformance/README.md`](../conformance/README.md). **Do not** edit
-either baseline file to paper over a regression — that is explicitly
-against the project's no-shortcut rule.
+How it works: for each server leg the runner starts
+`conformance/everything-server.php` via PHP's built-in server. On POSIX it
+uses `PHP_CLI_SERVER_WORKERS` forked workers. On Windows, where that mode
+does not exist, it runs several single-worker backends behind the
+connection-level proxy `conformance/connection-proxy.js`. Either way the
+concurrent-stream scenarios are genuinely exercised on both platforms. For
+client scenarios, the conformance framework spawns
+`conformance/everything-client.php`. The full mechanics, baseline-curation
+rules, and result interpretation are in
+[`conformance/README.md`](../conformance/README.md). **Do not** edit the
+baseline file to paper over a regression — that is explicitly against the
+project's no-shortcut rule.
 
-Run the stable track when your change touches (add the draft track when
-the change touches `2026-07-28` behavior):
+Run it when your change touches:
 
 - `src/Shared/BaseSession.php` or anything in `src/Shared/`
 - `src/Server/` session, handler, or transport code

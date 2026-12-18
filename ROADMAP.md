@@ -21,9 +21,8 @@ These are the principles every roadmap item is judged against:
    be ready to release when the spec is published.
 2. **No conformance shortcuts.** We do not engineer workarounds purely to
    green a conformance test. If a test fails honestly, it goes in the
-   relevant conformance baseline file (see
-   [`conformance/README.md`](conformance/README.md) — one per track: stable
-   and draft) with a root cause and a plan — or no plan, if it is genuinely
+   conformance baseline file (see
+   [`conformance/README.md`](conformance/README.md)) with a root cause and a plan — or no plan, if it is genuinely
    an optional extension we are not pursuing yet.
 3. **cPanel/Apache compatibility is mandatory for core MCP features.**
    Features that cannot be compatible with shared hosting still ship (for spec
@@ -57,7 +56,7 @@ self-assessment, see the above section for the latest assessment report.
 
 | SEP-1730 criterion          | Target (Tier 1)          | Current state                                                                                                                          |
 | --------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Conformance pass rate       | 100%                     | **100%** of stable-track scenarios — client and server baseline lists are empty. |
+| Conformance pass rate       | 100%                     | **100%** of required scenarios — conformance `0.2.0` requirement sets for `2026-07-28` and `2025-11-25`, server and client. The only baseline entries are optional extension auth profiles (DPoP, Workload Identity Federation), which SEP-1730 does not score. |
 | New protocol features       | Before spec release      | Met. `2026-07-28` supported on `main` ahead of the final spec, alongside `2024-11-05` … `2025-11-25` via built-in negotiation.        |
 | Issue triage                | 2 business days          | Currently met on all open issues.                                                                         |
 | Critical bug resolution     | 7 days                   | Currently met on all open issues.                                                          |
@@ -90,8 +89,9 @@ that ordered those workstreams (`docs/v2-development-plan.md`) was retired
 at release preparation and is preserved in the repository's git history as
 the v2 development record.
 
-We expect the stable and draft conformance tools to merge upstream,
-and will reassess conformance testing in the SDK when that happens.
+Conformance testing follows the upstream suite's merged track: since
+conformance `0.2.0` one pinned tool runs every supported spec revision
+against a single baseline (see [`conformance/README.md`](conformance/README.md)).
 
 ## Next: v2.1 protocol strictness and hardening
 
@@ -350,7 +350,9 @@ Carried forward from the v2 cycle, in no committed order:
   [docs/server-dev.md](docs/server-dev.md)). A first-class layer would
   build the skill entries (frontmatter, file digests and sizes) from
   skill directories, serve their files as `skill://` resources, and
-  support the optional `resources/directory/read`.
+  support the optional `resources/directory/read`. Conformance `0.2.0`
+  has Skills scenarios for both sides (`sep-2640-*`); they test nothing
+  yet, because neither conformance fixture implements the extension.
 
 - **Tasks extension follow-ups** as the extension's own draft line moves:
   the optional `notifications/tasks` status push (this SDK is poll-based
@@ -480,7 +482,10 @@ than put users on a breaking-API treadmill.
   (Workload Identity Federation) are aimed primarily at enterprise
   deployments and require real cryptographic care. We plan to revisit once
   the profiles stabilise and at least one major SDK has a reference
-  implementation worth comparing against.
+  implementation worth comparing against. Conformance `0.2.0` ships client
+  scenarios for both (`auth/dpop`, `auth/dpop-nonce`,
+  `auth/wif-jwt-bearer`); their failing checks are in the conformance
+  baseline until then.
 - **Enterprise operability surfaces.** The 2026 MCP roadmap names audit
   trails and SIEM/APM integration, SSO-aware auth, gateway and
   session-affinity patterns, and configuration portability as priorities.

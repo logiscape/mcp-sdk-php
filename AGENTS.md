@@ -58,26 +58,27 @@ the SDK:
 
 The canonical, complete test-stack reference is
 **[docs/testing.md](docs/testing.md)** — installation, PHPUnit, PHPStan,
-both conformance tracks, single-scenario runs, and the interactive
+the conformance leg matrix, single-scenario runs, and the interactive
 harnesses (MCP Inspector, Claude Code, OpenAI). The commands used on
 nearly every change:
 
 ```bash
-composer install            # dependencies (plus `npm install` for the pinned conformance tools)
-composer check              # the regression gate: PHPUnit + PHPStan — run before considering any change done
-composer conformance        # stable conformance track (published-spec scenarios)
-composer conformance-draft  # draft track (2026-07-28 RC scenarios)
+composer install                  # dependencies (plus `npm install` for the pinned conformance tool)
+composer check                    # the regression gate: PHPUnit + PHPStan — run before considering any change done
+composer conformance              # conformance suite, server + client, at every spec revision
+composer conformance-requirements # tier view: the frozen 2026-07-28 and 2025-11-25 requirement sets
 ```
 
 **When to run conformance:** `composer conformance` must stay
 regression-free for any change touching protocol handling, transports,
-session management, or `McpServer`; add `composer conformance-draft` for
-changes touching `2026-07-28` behavior, updating
-`conformance/conformance-draft-baseline.yml` to reflect honest progress.
-Neither is part of `composer check` (they need Node.js). Known failures
-live in each track's baseline file with a root cause — never engineer a
-workaround to make a scenario pass; see
-[conformance/README.md](conformance/README.md) for the dual-track rules.
+session management, or `McpServer`. It runs each side once per spec
+revision (`2026-07-28` with the extension scenarios, `2025-11-25`,
+`2025-06-18`, `2025-03-26`) against the single
+`conformance/conformance-baseline.yml`; `CONFORMANCE_SPEC_VERSION=<rev>`
+runs one revision. It is not part of `composer check` (it needs Node.js).
+Known failures live in the baseline file with a root cause — never
+engineer a workaround to make a scenario pass; see
+[conformance/README.md](conformance/README.md) for the rules.
 
 ## Building An MCP Server
 

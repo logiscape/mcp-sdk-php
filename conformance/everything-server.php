@@ -400,6 +400,22 @@ $server->tool(
 );
 
 // ---------------------------------------------------------------------------
+// SSE polling (SEP-1699, 2025-11-25)
+// ---------------------------------------------------------------------------
+
+// The server-sse-polling scenario calls test_reconnection over a POST SSE
+// stream. The TypeScript reference server closes that stream mid-call so the
+// client must reconnect with Last-Event-ID to get the result. The PHP SDK
+// has no mid-call close: a tool handler runs synchronously, and the SDK
+// builds the POST SSE body (priming event with retry, then the result) once
+// it returns. Reconnection with Last-Event-ID replays the session's event
+// log. This tool therefore just returns, and the scenario records that the
+// result arrived on the originating stream (an INFO check, not a failure).
+$server->tool('test_reconnection', 'Tests SSE polling and reconnection (SEP-1699)', function (): string {
+    return 'Reconnection test completed successfully.';
+});
+
+// ---------------------------------------------------------------------------
 // subscriptions/listen diagnostics (SEP-2575)
 // ---------------------------------------------------------------------------
 
