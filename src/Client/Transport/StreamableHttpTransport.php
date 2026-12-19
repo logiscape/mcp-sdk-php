@@ -133,6 +133,13 @@ class StreamableHttpTransport
     private const MAX_OAUTH_RETRIES = 2;
 
     /**
+     * Longest wait (seconds) for the server to answer the standalone GET
+     * before startStandaloneSseStream() returns; the connection timeout
+     * caps it further. See SseConnection::awaitResponseHeaders().
+     */
+    private const STANDALONE_SSE_READY_TIMEOUT = 2.0;
+
+    /**
      * Milliseconds deducted from the server-provided retry delay before
      * reconnecting. A zero value preserves the exact server pacing.
      */
@@ -271,7 +278,23 @@ class StreamableHttpTransport
             );
             $connection->start();
             $this->sseConnection = $connection;
+
+            // Wait (bounded) for the server to answer the GET before
+            // returning. A server may send server-initiated requests on this
+            // stream as soon as the client's next request arrives, and one
+            // without an event store drops anything sent before the stream
+            // exists, so the next request must not overtake this GET. If no
+            // answer comes in time, carry on as before.
+            $bound = min(self::STANDALONE_SSE_READY_TIMEOUT, $this->config->getConnectionTimeout());
+            if (!$connection->awaitResponseHeaders($bound)) {
+                $this->logger->info(
+                    'Standalone GET SSE stream not answered within ' . $bound . 's; continuing'
+                );
+            }
             $this->logger->info('Standalone GET SSE stream opened');
+
+            // Tear a declined stream down now rather than on the next POST.
+            $this->pumpStandaloneSseStream();
         } catch (\Throwable $e) {
             $this->logger->warning(
                 'Failed to open standalone SSE stream (continuing without it): '

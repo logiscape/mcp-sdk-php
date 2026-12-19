@@ -125,6 +125,20 @@ behavior change.
   exception, and so does a notification sent then. The work answers such
   a request with a JSON-RPC error and drops such a notification, so the
   session stays usable.
+- **Reconnecting the client's standalone GET stream.** On a legacy HTTP
+  session, when the server ends the standalone GET SSE stream cleanly,
+  the client does not open it again. The SSE polling model (SEP-1699)
+  expects it to: the server's priming event carries a `retry` delay and
+  an event id, and the client should reconnect after that delay with
+  `Last-Event-ID`. This SDK's own server ends the stream at once by
+  default (`sse_standalone_get_idle_ms` is 0), so a client connected to it
+  stops listening on that stream after the first event. The two
+  connection modes also disagree about an ended stream: the forked
+  helper reports it as inactive, but the in-process stream (web SAPIs,
+  hosts without `ext-pcntl`) still reports it as active, so a later
+  `startStandaloneSseStream()` keeps it instead of opening a new one.
+  The work reconnects after `retry` with `Last-Event-ID` and a bounded
+  backoff, and reports an ended stream the same way in both modes.
 - **HTTPS for OAuth endpoints.** The MCP authorization spec (following
   OAuth 2.1) requires every authorization-server endpoint to be served
   over HTTPS; only redirect URIs may use `http` on `localhost`. The client

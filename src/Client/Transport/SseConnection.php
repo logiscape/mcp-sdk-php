@@ -213,6 +213,34 @@ use Mcp\Types\Meta;
      private ?string $responseContentType = null;
 
      /**
+      * Whether the GET's final response headers have arrived: a live
+      * stream or a decline. Interim (1xx) responses and redirects that curl
+      * follows do not count. See {@see awaitResponseHeaders()}.
+      */
+     private bool $headersComplete = false;
+
+     /**
+      * Whether the header block being received carries a Location header,
+      * which makes a 3xx a redirect curl follows, not the final answer.
+      */
+     private bool $headerBlockHasLocation = false;
+
+     /**
+      * Set once the foreground transfer has finished for any reason, so
+      * {@see awaitResponseHeaders()} stops waiting for headers that can no
+      * longer arrive.
+      */
+     private bool $transferFinished = false;
+
+     /**
+      * Called once, when the final response headers have arrived. Only the
+      * forked helper sets it, to report a live stream to the parent.
+      *
+      * @var \Closure|null Closure(): void
+      */
+     private ?\Closure $headersCompleteListener = null;
+
+     /**
       * Creates a new SSE connection manager.
       *
       * @param HttpConfiguration $config Configuration for the HTTP connection
@@ -284,6 +312,9 @@ use Mcp\Types\Meta;
          $this->serverDeclinedStream = false;
          $this->responseStatus = null;
          $this->responseContentType = null;
+         $this->headersComplete = false;
+         $this->headerBlockHasLocation = false;
+         $this->transferFinished = false;
      }
 
      /**
@@ -548,8 +579,16 @@ use Mcp\Types\Meta;
              // so the transport can tear the stream down.
              $info = curl_multi_info_read($this->multiHandle);
              if ($info !== false && $info['handle'] === $this->curlHandle) {
+                 $this->transferFinished = true;
                  if (!$this->responseStatusIndicatesLiveStream()) {
                      $this->serverDeclinedStream = true;
+                     $this->active = false;
+                 } elseif ($info['result'] !== CURLE_OK) {
+                     // A failed transfer (refused, reset, timed out) is dead.
+                     // This notice is handed out only once, so apply what
+                     // receiveMessageFromForeground() would have, letting the
+                     // transport detach the stream and start a new one later.
+                     $this->logger->warning('SSE connection error: ' . curl_error($this->curlHandle));
                      $this->active = false;
                  }
              }
@@ -572,6 +611,144 @@ use Mcp\Types\Meta;
      public function getResponseStatus(): ?int
      {
          return $this->responseStatus;
+     }
+
+     /**
+      * Wait, for at most $timeoutSeconds, until the server has answered the
+      * GET: its final response headers arrived, opening the stream or
+      * declining it.
+      *
+      * A server may send server-initiated requests on the standalone stream
+      * as soon as the client's next request arrives, and one without an
+      * event store drops anything sent before the stream exists. Waiting
+      * here keeps the client's next request from overtaking its own GET.
+      *
+      * The connection keeps being pumped while waiting, so a message that
+      * arrives meanwhile is dispatched or queued as usual, never lost.
+      * Giving up leaves the connection exactly as it was.
+      *
+      * The bound covers waiting for the answer, not handling messages: a
+      * server request that arrives together with the headers is dispatched
+      * before this returns, and the dispatcher's own run time (a slow
+      * elicitation handler, say) is not counted against $timeoutSeconds.
+      * Deferring it is not an option: it is the very request this wait
+      * exists to deliver.
+      *
+      * @return bool True if the server answered in time; false if the time
+      *              ran out or the stream ended without an answer.
+      */
+     public function awaitResponseHeaders(float $timeoutSeconds): bool
+     {
+         $deadline = microtime(true) + max(0.0, $timeoutSeconds);
+         while (true) {
+             $this->pumpOnce();
+             // A decline recorded when the transfer ended (an authentication
+             // challenge curl did not retry) is an answer too.
+             if ($this->headersComplete || $this->serverDeclinedStream) {
+                 return true;
+             }
+             if (!$this->active || $this->transferFinished) {
+                 return false;
+             }
+             $remaining = $deadline - microtime(true);
+             if ($remaining <= 0) {
+                 return false;
+             }
+             $this->waitForIo(min($remaining, 0.05));
+         }
+     }
+
+     /**
+      * Sleep until this connection has I/O to process or $seconds pass.
+      * Falls back to a plain sleep where the handle cannot be selected on.
+      */
+     private function waitForIo(float $seconds): void
+     {
+         $microseconds = max(1, (int) ($seconds * 1_000_000));
+         if ($this->usingBackground) {
+             if (is_resource($this->ipcHandle)) {
+                 $read = [$this->ipcHandle];
+                 $write = null;
+                 $except = null;
+                 try {
+                     if (@stream_select($read, $write, $except, 0, $microseconds) !== false) {
+                         return;
+                     }
+                 } catch (\ValueError) {
+                     // Not a selectable stream; fall back to sleeping.
+                 }
+             }
+         } elseif ($this->multiHandle !== null) {
+             if (curl_multi_select($this->multiHandle, $seconds) !== -1) {
+                 return;
+             }
+         }
+         usleep($microseconds);
+     }
+
+     /**
+      * Record one line from the GET's response headers.
+      *
+      * Captures the status and Content-Type so the caller can tell a live
+      * SSE stream from a 405 Method Not Allowed or other error (the MCP spec
+      * lets a server return 405 to decline a standalone GET stream), and
+      * marks the headers complete at the end of the final header block.
+      *
+      * A final answer that is not a live stream is a definitive decline:
+      * it is recorded at once and the transfer is aborted, so neither mode
+      * waits for a body that may be slow or never come.
+      *
+      * @return bool False to abort the transfer.
+      */
+     private function handleResponseHeaderLine(string $header): bool
+     {
+         // Each header block starts with a status line (e.g. "HTTP/1.1 200 OK").
+         if (preg_match('#^HTTP/[0-9.]+\s+(\d{3})#', $header, $m) === 1) {
+             $this->responseStatus = (int) $m[1];
+             $this->responseContentType = null;
+             $this->headerBlockHasLocation = false;
+             return true;
+         }
+
+         // A blank line ends the block. It is the final answer unless it
+         // was interim (1xx), a redirect curl is about to follow, or an
+         // authentication challenge (401, or 407 from a proxy): curl may
+         // retry that with credentials, so only the end of the transfer
+         // tells, and the decline handling there applies as before.
+         if (trim($header) === '') {
+             $status = $this->responseStatus;
+             if ($status === null || $this->headersComplete) {
+                 return true;
+             }
+             $interim = $status < 200;
+             $followedRedirect = $status >= 300 && $status < 400 && $this->headerBlockHasLocation;
+             $authChallenge = $status === 401 || $status === 407;
+             if (!$interim && !$followedRedirect && !$authChallenge) {
+                 $this->headersComplete = true;
+                 if ($this->headersCompleteListener !== null) {
+                     ($this->headersCompleteListener)();
+                 }
+                 if (!$this->responseStatusIndicatesLiveStream()) {
+                     // The forked helper reports this decline once curl_exec
+                     // returns, which the abort makes immediate.
+                     $this->serverDeclinedStream = true;
+                     $this->active = false;
+                     return false;
+                 }
+             }
+             return true;
+         }
+
+         $parts = explode(':', $header, 2);
+         if (count($parts) === 2) {
+             $name = strtolower(trim($parts[0]));
+             if ($name === 'content-type') {
+                 $this->responseContentType = trim($parts[1]);
+             } elseif ($name === 'location') {
+                 $this->headerBlockHasLocation = true;
+             }
+         }
+         return true;
      }
      
      /**
@@ -605,6 +782,20 @@ use Mcp\Types\Meta;
 
              return $processed;
          });
+
+         // Report a live stream's final response headers as soon as they
+         // arrive, so the parent learns the GET was answered while the stream
+         // stays open (see awaitResponseHeaders()). A decline is reported
+         // below, once the transfer has ended.
+         $this->headersCompleteListener = function () use ($pipe): void {
+             if ($this->responseStatusIndicatesLiveStream()) {
+                 $this->writeIpcFrame($pipe, [
+                     self::IPC_STATUS_KEY => $this->responseStatus,
+                     'contentType' => $this->responseContentType,
+                     'declined' => false,
+                 ]);
+             }
+         };
 
          // Execute the request (this will block until completion or error)
          curl_exec($ch);
@@ -692,6 +883,9 @@ use Mcp\Types\Meta;
              $this->responseStatus = is_int($status) ? $status : null;
              $contentType = $payload['contentType'] ?? null;
              $this->responseContentType = is_string($contentType) ? $contentType : null;
+             // The helper reports a status only once the final response
+             // headers have arrived.
+             $this->headersComplete = true;
 
              if (($payload['declined'] ?? false) === true) {
                  $this->serverDeclinedStream = true;
@@ -730,21 +924,8 @@ use Mcp\Types\Meta;
          // spec specifically allows the server to return 405 to decline a
          // standalone GET stream.
          curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $header) {
-             $length = strlen($header);
-             // First "header" line is the status line (e.g. "HTTP/1.1 200 OK").
-             if (preg_match('#^HTTP/[0-9.]+\s+(\d{3})#', $header, $m) === 1) {
-                 $this->responseStatus = (int) $m[1];
-                 return $length;
-             }
-             $parts = explode(':', $header, 2);
-             if (count($parts) === 2) {
-                 $name = strtolower(trim($parts[0]));
-                 $value = trim($parts[1]);
-                 if ($name === 'content-type') {
-                     $this->responseContentType = $value;
-                 }
-             }
-             return $length;
+             // Returning less than the line length aborts the transfer.
+             return $this->handleResponseHeaderLine($header) ? strlen($header) : 0;
          });
 
          // Configure the cURL handle for SSE
@@ -769,6 +950,13 @@ use Mcp\Types\Meta;
              curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
          }
          
+         // Through a proxy tunnel, keep the proxy's CONNECT response out of the
+         // header callback: it answers the CONNECT, not the GET, and must not
+         // be mistaken for the server's answer (see awaitResponseHeaders()).
+         if (defined('CURLOPT_SUPPRESS_CONNECT_HEADERS')) {
+             curl_setopt($ch, CURLOPT_SUPPRESS_CONNECT_HEADERS, true);
+         }
+
          // Apply any additional cURL options from configuration
          foreach ($this->config->getCurlOptions() as $option => $value) {
              curl_setopt($ch, $option, $value);

@@ -706,7 +706,7 @@ $session = $client->connect(
 
 ### Disabling the Standalone GET SSE Stream (legacy only)
 
-On **legacy** sessions, the MCP Streamable HTTP spec allows clients to open a long-lived `GET` against the endpoint that the server can use to push messages out-of-band of any active POST. The SDK opens this stream automatically after a successful legacy handshake. On modern (`2026-07-28`) sessions the standalone stream does not exist and is never opened -- `autoSse` has no effect there.
+On **legacy** sessions, the MCP Streamable HTTP spec allows clients to open a long-lived `GET` against the endpoint that the server can use to push messages out-of-band of any active POST. The SDK opens this stream automatically after a successful legacy handshake, and `connect()` waits briefly for the server to answer it (up to 2 seconds, or the connection timeout if that is shorter) so the next request cannot overtake it: a server may send requests on this stream as soon as that request arrives. A server request that arrives together with that answer is handled before `connect()` returns. On modern (`2026-07-28`) sessions the standalone stream does not exist and is never opened -- `autoSse` has no effect there.
 
 In short-lived web requests this background channel is more trouble than it's worth -- it cannot outlive the request. Pass `autoSse => false` to skip it:
 
@@ -1761,7 +1761,7 @@ A few important rules:
 
 - **Snapshot after every operation.** The `nextRequestId` counter and the `Mcp-Session-Id` / last-event-ID inside `sessionManagerState` advance on every JSON-RPC round-trip.
 - **Use `detach()`, not `close()`, between requests.** `close()` sends a `DELETE` and drops the server session.
-- **`autoSse => false` is the right call.** A standalone GET stream cannot survive past the end of the PHP request anyway, so opening it only costs an extra GET per request. (Leaving it on is harmless: under PHP-FPM and other web SAPIs the SDK holds the stream in-process and never forks the worker.)
+- **`autoSse => false` is the right call.** A standalone GET stream cannot survive past the end of the PHP request anyway, so opening it only costs an extra GET per request, plus the wait for the server to answer it. (Leaving it on is harmless: under PHP-FPM and other web SAPIs the SDK holds the stream in-process and never forks the worker.)
 - **OAuth tokens persist separately.** They're stored in the `TokenStorageInterface` you configured (use `FileTokenStorage` keyed by PHP session ID for true per-user isolation). The session resume API only handles the MCP-level state.
 
 For a complete reference implementation -- including OAuth, elicitation capture, and a JavaScript front-end -- see `webclient/` in the repository.

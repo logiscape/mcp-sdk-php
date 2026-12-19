@@ -65,6 +65,26 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   the server legs use the `all` suite, and the SDK delivers the result on
   the originating SSE stream.
 
+### Fixed
+
+- HTTP client, legacy sessions: `connect()` now waits briefly for the
+  server to answer the standalone GET SSE stream before it returns: up to
+  2 seconds, or the connection timeout if that is shorter. Before, the
+  first request after `connect()` could reach the server before the GET
+  did. A server may send server-initiated requests (such as
+  `elicitation/create`) on that stream as soon as that request arrives,
+  and a server without an event store drops anything sent before the
+  stream exists. The request was then lost and the call waited until it
+  timed out. The answer is the server's final response headers: a
+  proxy's tunnel (`CONNECT`) response does not count, and a decline such
+  as `405` is recognised as soon as its headers arrive. An
+  authentication challenge (`401`, or `407` from a proxy) is left for
+  cURL to retry with any configured credentials first. If the server
+  does not answer in time, `connect()` carries on as before. This was
+  the cause of the intermittent
+  `elicitation-sep1034-client-defaults` conformance failure on CI, where
+  19 client scenarios run in parallel.
+
 ## [2.0.5]
 
 ### Added
