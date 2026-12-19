@@ -102,8 +102,8 @@ class ElicitationContext
             return false;
         }
         // Per spec: empty object "elicitation": {} is equivalent to form-only support
-        // So form is supported if elicitation capability exists and either form is true or both are null
-        return $caps->form !== null || ($caps->form === null && $caps->url === null);
+        // So form is supported if elicitation capability exists and either form is declared or url is not
+        return $caps->form !== null || $caps->url === null;
     }
 
     /**

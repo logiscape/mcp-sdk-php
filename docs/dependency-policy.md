@@ -42,7 +42,7 @@ Optional dependencies must always have a working fallback when absent.
 | Dependency           | Constraint  | Why                         |
 | -------------------- | ----------- | --------------------------- |
 | `phpunit/phpunit`    | `^10.0`     | Unit test framework.        |
-| `phpstan/phpstan`    | `^1.10`     | Static analysis.            |
+| `phpstan/phpstan`    | `^2.4`      | Static analysis.            |
 
 Bumping these within their current major is fine. Changing the major (e.g.,
 PHPUnit 11, PHPStan 2) is treated as a meaningful change — it would go in

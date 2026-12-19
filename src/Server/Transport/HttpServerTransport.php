@@ -583,7 +583,6 @@ class HttpServerTransport implements Transport
         if (
             $strictSessionEnforcement
             && ($method === 'GET' || $method === 'DELETE')
-            && $session !== null
             && !$session->isInitialized()
         ) {
             return HttpMessage::createJsonResponse(
@@ -610,10 +609,8 @@ class HttpServerTransport implements Transport
             )->setHeader('Allow', 'GET, POST, DELETE')
         };
         
-        // Add session ID header to response if we have a session
-        if ($session !== null) {
-            $response->setHeader('Mcp-Session-Id', $session->getId());
-        }
+        // Every path that reaches here has resolved or created a session
+        $response->setHeader('Mcp-Session-Id', $session->getId());
         
         return $response;
     }
@@ -828,9 +825,7 @@ class HttpServerTransport implements Transport
             }
             
             // Queue the message for processing
-            if ($message !== null) {
-                $this->messageQueue->queueIncoming($message);
-            }
+            $this->messageQueue->queueIncoming($message);
             
             return $isRequest;
         } catch (\Exception $e) {

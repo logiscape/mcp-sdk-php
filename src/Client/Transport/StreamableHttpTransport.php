@@ -649,7 +649,7 @@ class StreamableHttpTransport
         $decoded = json_decode($responseBody, true);
         if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
             // Support both single and batch responses
-            $batch = isset($decoded[0]) && is_array($decoded) ? $decoded : [$decoded];
+            $batch = isset($decoded[0]) ? $decoded : [$decoded];
             foreach ($batch as $item) {
                 if (is_array($item)) {
                     $this->enqueueJsonRpcPayload($item);
@@ -746,7 +746,7 @@ class StreamableHttpTransport
             return false;
         }
 
-        $batch = isset($decoded[0]) && is_array($decoded) ? $decoded : [$decoded];
+        $batch = isset($decoded[0]) ? $decoded : [$decoded];
         $matched = false;
         foreach ($batch as $item) {
             if (!is_array($item)) {
@@ -1306,7 +1306,7 @@ class StreamableHttpTransport
         if (!($inner instanceof JSONRPCRequest || $inner instanceof JSONRPCNotification)) {
             return null;
         }
-        $meta = $inner->params?->_meta ?? null;
+        $meta = $inner->params->_meta ?? null;
         if ($meta === null) {
             return null;
         }

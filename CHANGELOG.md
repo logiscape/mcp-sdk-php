@@ -18,6 +18,17 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ### Changed
 
+- Static analysis moves to PHPStan 2: the `phpstan/phpstan` development
+  dependency goes from `^1.10` to `^2.4`, since the 1.12 line no longer
+  receives fixes. `phpstan.neon` adds `treatPhpDocTypesAsCertain: false`.
+  The SDK checks its inputs at runtime (an `@param Tool[]` array is still
+  validated element by element), and PHPStan 2 would otherwise report those
+  checks as redundant. PHPStan 2 also found 18 checks in `src/` that really
+  were redundant: null checks on values that cannot be null, a nullsafe
+  `?->` on the left of `??`, duplicated conditions, and an unreachable
+  `throw` in the stdio client transport. They are removed with no change in
+  behavior. The analysis level stays at 6. This is a development dependency
+  only, so nothing changes for applications that install the SDK.
 - Conformance testing moves to the stable conformance tool `0.2.0`
   (published 2026-12-17), which merges the upstream stable and draft
   tracks. One pin replaces the `0.1.16` stable pin and the

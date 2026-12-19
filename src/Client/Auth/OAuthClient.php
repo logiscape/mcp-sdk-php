@@ -721,7 +721,7 @@ class OAuthClient implements OAuthClientInterface
     private function resolveAuthorizationServer(
         ProtectedResourceMetadata $resourceMetadata
     ): string {
-        $boundIssuer = $this->config->getClientCredentials()?->issuer
+        $boundIssuer = $this->config->getClientCredentials()->issuer
             ?? $this->pinnedPreRegisteredIssuer;
         if ($boundIssuer !== null
             && $this->config->hasClientCredentials()

@@ -417,8 +417,9 @@ class StdioTransport {
                     if ($innerMessage instanceof \Mcp\Types\JSONRPCRequest) {
                         $payload['id'] = (string)$innerMessage->id->value;
                     }
-                } elseif ($innerMessage instanceof \Mcp\Types\JSONRPCResponse ||
-                          $innerMessage instanceof \Mcp\Types\JSONRPCError) {
+                } else {
+                    // JSONRPCResponse or JSONRPCError: the remaining members of
+                    // JsonRpcMessage::$message's native union type.
                     $payload = [
                         'jsonrpc' => '2.0',
                         'id' => (string)$innerMessage->id->value
@@ -426,15 +427,14 @@ class StdioTransport {
 
                     if ($innerMessage instanceof \Mcp\Types\JSONRPCResponse) {
                         $payload['result'] = $innerMessage->result;
-                    } elseif ($innerMessage instanceof \Mcp\Types\JSONRPCError) {
+                    } else {
+                        // JSONRPCError, the only remaining variant of this branch.
                         $payload['error'] = [
                             'code' => $innerMessage->error->code,
                             'message' => $innerMessage->error->message,
                             'data' => $innerMessage->error->data
                         ];
                     }
-                } else {
-                    throw new InvalidArgumentException('Unsupported JsonRpcMessage variant.');
                 }
 
                 $json = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -465,11 +465,9 @@ class StdioTransport {
      * @return void
      */
     public function close(): void {
-        if (isset($this->pipes)) {
-            foreach ($this->pipes as $pipe) {
-                if (is_resource($pipe)) {
-                    fclose($pipe);
-                }
+        foreach ($this->pipes as $pipe) {
+            if (is_resource($pipe)) {
+                fclose($pipe);
             }
         }
 

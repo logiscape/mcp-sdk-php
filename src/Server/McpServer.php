@@ -1175,7 +1175,7 @@ class McpServer
                     throw new \InvalidArgumentException("UI csp '{$key}' must contain only domain strings");
                 }
             }
-            $out[$key] = array_values($domains);
+            $out[$key] = $domains;
         }
         return $out;
     }

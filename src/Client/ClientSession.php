@@ -669,7 +669,7 @@ class ClientSession extends BaseSession {
         $this->modernWireVersion = $wireVersion;
         $this->negotiatedProtocolVersion = $wireVersion;
         $this->initResult = new InitializeResult(
-            capabilities: $discovery?->capabilities ?? new \Mcp\Types\ServerCapabilities(),
+            capabilities: $discovery->capabilities ?? new \Mcp\Types\ServerCapabilities(),
             serverInfo: $discovery?->getServerInfo(),
             protocolVersion: $this->negotiatedProtocolVersion,
             instructions: $discovery?->instructions,

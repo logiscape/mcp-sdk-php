@@ -1,5 +1,9 @@
 parameters:
     level: 6
+    # The SDK validates its inputs at runtime (e.g. an `@param Tool[]` array
+    # is still checked element-by-element), so PHPDoc types must not be
+    # treated as proof that those checks are redundant.
+    treatPhpDocTypesAsCertain: false
     paths:
         - src
     excludePaths:

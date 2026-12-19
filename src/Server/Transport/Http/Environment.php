@@ -166,13 +166,10 @@ class Environment
         // in memory until the handler returns. Walk the stack once; bail at
         // the first non-removable layer.
         if (function_exists('ob_get_status')) {
-            $status = ob_get_status(true);
-            if (is_array($status)) {
-                foreach ($status as $layer) {
-                    $flags = is_array($layer) ? (int) ($layer['flags'] ?? 0) : 0;
-                    if (($flags & PHP_OUTPUT_HANDLER_REMOVABLE) === 0) {
-                        return false;
-                    }
+            foreach (ob_get_status(true) as $layer) {
+                $flags = is_array($layer) ? (int) ($layer['flags'] ?? 0) : 0;
+                if (($flags & PHP_OUTPUT_HANDLER_REMOVABLE) === 0) {
+                    return false;
                 }
             }
         }

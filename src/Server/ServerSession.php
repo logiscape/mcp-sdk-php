@@ -556,7 +556,7 @@ class ServerSession extends BaseSession {
         // gate, and the notifications the revision removed are ignored
         // (a notification cannot be answered with an error).
         $isModern = $this->transportDeclaredModern
-            || self::metaCarriesModernEnvelope($actualNotification->params?->_meta ?? null)
+            || self::metaCarriesModernEnvelope($actualNotification->params->_meta ?? null)
             || self::metaCarriesModernEnvelope($this->currentRawMeta);
 
         // SEP-2575: notifications/cancelled referencing a
@@ -727,7 +727,7 @@ class ServerSession extends BaseSession {
 
         // Validate against the typed params' _meta, falling back to the
         // raw wire _meta for typed families that do not carry params.
-        $meta = $params?->_meta ?? $this->currentRawMeta;
+        $meta = $params->_meta ?? $this->currentRawMeta;
 
         $preDispatchError = $this->modernEnvelopePreDispatchError($meta, $method);
         if ($preDispatchError !== null) {
@@ -1318,10 +1318,10 @@ class ServerSession extends BaseSession {
             return null;
         }
         if (!$isUrlMode) {
-            // Form is supported when: form is explicitly declared, OR both
-            // form and url are null (empty object = form-only per spec).
+            // Form is supported when: form is explicitly declared, OR url
+            // is not (so an empty object = form-only per spec).
             $formSupported = $elicitCap !== null
-                && ($elicitCap->form !== null || ($elicitCap->form === null && $elicitCap->url === null));
+                && ($elicitCap->form !== null || $elicitCap->url === null);
             if (!$formSupported) {
                 $this->logger->info('Client does not support form-mode elicitation');
                 return null;
@@ -1508,14 +1508,8 @@ class ServerSession extends BaseSession {
      * @param string $uri The URI of the updated resource.
      */
     public function sendResourceUpdated(string $uri): void {
-        $params = ['uri' => $uri];
-
         $notificationParams = new \Mcp\Types\NotificationParams();
-        foreach ($params as $key => $value) {
-            if ($value !== null) {
-                $notificationParams->$key = $value;
-            }
-        }
+        $notificationParams->uri = $uri;
 
         $jsonRpcNotification = new JSONRPCNotification(
             jsonrpc: '2.0',
@@ -2040,7 +2034,7 @@ class ServerSession extends BaseSession {
             if (($content instanceof TextContent || $content instanceof ImageContent) && $content->annotations !== null) {
                 if ($content instanceof TextContent) {
                     $content = new TextContent($content->text);
-                } else if ($content instanceof ImageContent) {
+                } else {
                     $content = new ImageContent($content->data, $content->mimeType);
                 }
             }
