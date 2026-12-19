@@ -16,6 +16,8 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+## [2.0.6]
+
 ### Changed
 
 - Static analysis moves to PHPStan 2: the `phpstan/phpstan` development
