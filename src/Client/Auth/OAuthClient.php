@@ -791,6 +791,18 @@ class OAuthClient implements OAuthClientInterface
             $metadata = $this->synthesizeLegacyAuthorizationServerMetadata($authServerUrl);
         }
 
+        // The relaxed discovery above read this document from the MCP server's
+        // own origin, so an issuer elsewhere is only a claim, and the endpoints
+        // next to it may be the MCP server's. Pre-registered credentials are
+        // bound by issuer: take the endpoints from the claimed issuer itself
+        // (strict RFC 8414 discovery) before that binding is relied on.
+        if ($isLegacyDerived
+            && $this->config->hasClientCredentials()
+            && !$this->isIssuerWithinLegacyBase($metadata->issuer, $authServerUrl)
+        ) {
+            $metadata = $this->discovery->discoverAuthorizationServerMetadata($metadata->issuer);
+        }
+
         // Cache under the URL we searched AND under the metadata's issuer.
         // In the standard flow these are identical; in legacy mode they can
         // differ and refreshToken() looks up by the token's issuer.
