@@ -16,6 +16,17 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+### Security
+
+- **`HttpServerRunner` no longer hands one client's session to the next.**
+  When a single runner served several requests (FrankenPHP, RoadRunner,
+  Swoole, or a custom loop around `handleRequest()`), a legacy client's
+  `initialize` reused the MCP session object of the previous client,
+  including its pending elicitation and sampling requests. The new client
+  could answer them and receive the previous client's tool result. A request
+  without saved session state now always starts a new session.
+  `McpServer::runHttp()` builds a runner per request and was not affected.
+
 ## [2.0.6]
 
 ### Changed
