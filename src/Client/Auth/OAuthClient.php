@@ -829,41 +829,30 @@ class OAuthClient implements OAuthClientInterface
             throw OAuthException::tokenRefreshFailed('Token issuer unknown');
         }
 
-        // Metadata is also cached under the URL it was discovered from, which
-        // in legacy mode may name another issuer. Tokens and credentials are
-        // bound to the issuer that produced them (SEP-2352), so a cache hit
-        // gets the same check as fresh discovery below.
-        $cached = $this->authServerMetadataCache[$issuer] ?? null;
-        if ($cached !== null) {
-            if (!$this->urlsMatch($cached->issuer, $issuer)) {
-                throw OAuthException::tokenRefreshFailed(
-                    "Cached authorization server metadata issuer {$cached->issuer} does not match token issuer {$issuer}"
-                );
-            }
-            return $cached;
-        }
-
-        if ($this->config->isLegacyOAuthFallbackEnabled()) {
+        $metadata = $this->authServerMetadataCache[$issuer] ?? null;
+        if ($metadata === null) {
+            $discoveryUrl = $issuer;
             $resourceUrl = $tokens->resourceUrl ?? $tokens->resource;
-            if ($resourceUrl !== null) {
+            if ($this->config->isLegacyOAuthFallbackEnabled() && $resourceUrl !== null) {
                 $legacyAsUrl = $this->deriveLegacyAuthorizationServerBase($resourceUrl);
-
                 if ($this->isIssuerWithinLegacyBase($issuer, $legacyAsUrl)) {
                     $this->legacyDerivedAuthServers[$legacyAsUrl] = true;
-                    $metadata = $this->discoverAuthorizationServerMetadata($legacyAsUrl);
-
-                    if ($this->urlsMatch($metadata->issuer, $issuer)) {
-                        return $metadata;
-                    }
-
-                    throw OAuthException::tokenRefreshFailed(
-                        "Legacy authorization server metadata issuer {$metadata->issuer} does not match token issuer {$issuer}"
-                    );
+                    $discoveryUrl = $legacyAsUrl;
                 }
             }
+            $metadata = $this->discoverAuthorizationServerMetadata($discoveryUrl);
         }
 
-        return $this->discoverAuthorizationServerMetadata($issuer);
+        // Tokens and credentials are bound to the issuer that produced them
+        // (SEP-2352). In legacy mode the metadata found at a URL, cached or
+        // fresh, may name another issuer, so check every result here.
+        if (!$this->urlsMatch($metadata->issuer, $issuer)) {
+            throw OAuthException::tokenRefreshFailed(
+                "Authorization server metadata issuer {$metadata->issuer} does not match token issuer {$issuer}"
+            );
+        }
+
+        return $metadata;
     }
 
     /**

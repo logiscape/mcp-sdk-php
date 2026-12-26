@@ -362,6 +362,49 @@ final class OAuthClientLegacyFallbackTest extends TestCase
     }
 
     /**
+     * A failed legacy login leaves its server root marked as legacy-derived
+     * with nothing cached. Refreshing another resource's tokens from that same
+     * issuer then gets the relaxed discovery, whose result must still be the
+     * token's issuer (SEP-2352).
+     */
+    public function testRefreshForAnotherResourceRefusesAChangedIssuerAfterFailedLegacyLogin(): void
+    {
+        [$client, $mockDiscovery] = $this->createClient(enableLegacyFallback: true);
+
+        $otherIssuer = 'https://other.example.net';
+        $mockDiscovery->method('discoverResourceMetadata')
+            ->willThrowException(OAuthException::discoveryFailed('prm', 'Not found'));
+        $mockDiscovery->expects($this->exactly(2))
+            ->method('discoverAuthorizationServerMetadataWithoutIssuerMatch')
+            ->with(self::DERIVED_AS_URL)
+            ->willReturnOnConsecutiveCalls(
+                $this->throwException(OAuthException::discoveryValidationFailed('as', 'Invalid metadata')),
+                $this->makeMetadata(issuer: $otherIssuer)
+            );
+        $mockDiscovery->method('discoverAuthorizationServerMetadata')
+            ->willReturn($this->makeMetadata(issuer: $otherIssuer));
+
+        try {
+            $client->initiateWebAuthorization(self::RESOURCE_URL);
+            $this->fail('The legacy login should have failed');
+        } catch (OAuthException $e) {
+            $this->assertStringContainsString('Invalid metadata', $e->getMessage());
+        }
+
+        $tokens = new TokenSet(
+            accessToken: 'access-token',
+            refreshToken: 'refresh-token',
+            resourceUrl: 'https://second.example.org/mcp',
+            issuer: self::DERIVED_AS_URL,
+            resource: 'https://second.example.org/mcp'
+        );
+
+        $this->expectException(OAuthException::class);
+        $this->expectExceptionMessage('does not match token issuer');
+        $this->invokeDiscoverAuthorizationServerMetadataForRefresh($client, $tokens);
+    }
+
+    /**
      * Self-healing: legacy markers and cached AS metadata for URLs that PRM
      * later blesses must be invalidated, so subsequent AS discovery re-runs
      * under strict RFC 8414 rules. Guards against a transient-failure-then-
