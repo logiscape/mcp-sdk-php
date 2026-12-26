@@ -26,6 +26,14 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   could answer them and receive the previous client's tool result. A request
   without saved session state now always starts a new session.
   `McpServer::runHttp()` builds a runner per request and was not affected.
+- **The legacy OAuth fallback no longer trusts a claimed issuer with
+  pre-registered credentials.** With `enableLegacyOAuthFallback` on, the
+  authorization server metadata comes from the MCP server's own origin. A
+  malicious MCP server could name the issuer the credentials are bound to
+  next to its own `token_endpoint`, pass the binding check and receive the
+  client secret. When the metadata names an issuer outside the MCP server's
+  origin and pre-registered credentials are configured, the endpoints are now
+  read from that issuer's own metadata, and the flow stops if that fails.
 
 ## [2.0.6]
 
