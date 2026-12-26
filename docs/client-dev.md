@@ -917,7 +917,7 @@ $oauthConfig = new OAuthConfiguration(
 
 Leave this at the default (`false`) for any server that targets 2025-06-18 or newer.
 
-If you also configure pre-registered `clientCredentials` and the server's metadata names an issuer on another origin, the SDK reads the endpoints from that issuer's own metadata before it uses the credentials. The flow stops if the issuer does not publish any.
+If the server's metadata names an issuer on another origin, the SDK ignores the endpoints listed next to it and reads them from that issuer's own metadata. The flow stops if the issuer does not publish any.
 
 ---
 

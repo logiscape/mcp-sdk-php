@@ -793,11 +793,12 @@ class OAuthClient implements OAuthClientInterface
 
         // The relaxed discovery above read this document from the MCP server's
         // own origin, so an issuer elsewhere is only a claim, and the endpoints
-        // next to it may be the MCP server's. Pre-registered credentials are
-        // bound by issuer: take the endpoints from the claimed issuer itself
-        // (strict RFC 8414 discovery) before that binding is relied on.
+        // next to it may be the MCP server's. The credential binding and the
+        // SEP-2468 iss check both rely on the issuer, so take the endpoints
+        // from the claimed issuer itself (strict RFC 8414 discovery). This
+        // applies to every client: without a secret to steal, the endpoints
+        // would still receive the authorization code and PKCE verifier.
         if ($isLegacyDerived
-            && $this->config->hasClientCredentials()
             && !$this->isIssuerWithinLegacyBase($metadata->issuer, $authServerUrl)
         ) {
             $metadata = $this->discovery->discoverAuthorizationServerMetadata($metadata->issuer);

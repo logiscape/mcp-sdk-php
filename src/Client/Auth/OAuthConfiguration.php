@@ -68,7 +68,9 @@ class OAuthConfiguration
      *        fallback. When true and resource metadata discovery fails, the AS base URL is derived
      *        from the MCP server URL (path discarded). When true and AS metadata discovery also
      *        fails, the client synthesizes an AS metadata document pointing at the legacy default
-     *        endpoints (/authorize, /token, /register) at the server root. Default false. MCP
+     *        endpoints (/authorize, /token, /register) at the server root. When the server's
+     *        metadata names an issuer on another origin, the endpoints are read from that issuer's
+     *        own metadata, and the flow stops if it publishes none. Default false. MCP
      *        2025-06-18+ requires RFC 9728 PRM, so this flag MUST remain false for 2025-06-18+
      *        servers.
      * @param bool $useClientCredentialsGrant Use the OAuth client_credentials grant instead of

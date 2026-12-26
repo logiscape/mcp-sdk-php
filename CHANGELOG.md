@@ -16,9 +16,12 @@ This file was introduced during the v1.7.x series. Structured entries below cove
 
 ## [Unreleased]
 
+## [2.0.7]
+
 ### Security
 
-- **`HttpServerRunner` no longer hands one client's session to the next.**
+- **`HttpServerRunner` no longer hands one client's session to the next**
+  ([GHSA-qw5q-vqx9-2p99](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-qw5q-vqx9-2p99)).
   When a single runner served several requests (FrankenPHP, RoadRunner,
   Swoole, or a custom loop around `handleRequest()`), a legacy client's
   `initialize` reused the MCP session object of the previous client,
@@ -26,14 +29,24 @@ This file was introduced during the v1.7.x series. Structured entries below cove
   could answer them and receive the previous client's tool result. A request
   without saved session state now always starts a new session.
   `McpServer::runHttp()` builds a runner per request and was not affected.
-- **The legacy OAuth fallback no longer trusts a claimed issuer with
-  pre-registered credentials.** With `enableLegacyOAuthFallback` on, the
+- **The legacy OAuth fallback no longer trusts the endpoints next to a
+  claimed issuer**
+  ([GHSA-qvpc-qhxj-7hc6](https://github.com/logiscape/mcp-sdk-php/security/advisories/GHSA-qvpc-qhxj-7hc6)).
+  With `enableLegacyOAuthFallback` on (it is off by default), the
   authorization server metadata comes from the MCP server's own origin. A
-  malicious MCP server could name the issuer the credentials are bound to
-  next to its own `token_endpoint`, pass the binding check and receive the
-  client secret. When the metadata names an issuer outside the MCP server's
-  origin and pre-registered credentials are configured, the endpoints are now
-  read from that issuer's own metadata, and the flow stops if that fails.
+  malicious MCP server could name a genuine issuer next to its own
+  `token_endpoint`. It then passed the issuer binding check and received the
+  secret of pre-registered credentials, or, for clients using a client ID
+  metadata document or dynamic registration, the authorization code and PKCE
+  verifier. When the metadata names an issuer outside the MCP server's
+  origin, the endpoints are now read from that issuer's own metadata, and
+  the flow stops if that fails.
+  - Compatibility: a legacy server that runs its own OAuth endpoints but
+    names an external issuer no longer works through the fallback. Servers
+    whose issuer is on their own origin, and servers that publish no
+    metadata, are unaffected.
+
+Reported, with fixes, by Iefken.
 
 ## [2.0.6]
 
