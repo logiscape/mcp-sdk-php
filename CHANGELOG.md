@@ -45,8 +45,15 @@ This file was introduced during the v1.7.x series. Structured entries below cove
     names an external issuer no longer works through the fallback. Servers
     whose issuer is on their own origin, and servers that publish no
     metadata, are unaffected.
+- **A repeated token refresh no longer crosses to another issuer.** When a
+  legacy server's metadata changed to name a different issuer, the first
+  refresh was refused, but a second one in the same process used the cached
+  metadata without checking its issuer, and sent the refresh token and
+  client credentials to the endpoints in it. Cached metadata now gets the
+  same issuer check. Only clients with `enableLegacyOAuthFallback` on were
+  affected.
 
-Reported, with fixes, by Iefken.
+Both advisories reported, with fixes, by Iefken.
 
 ## [2.0.6]
 

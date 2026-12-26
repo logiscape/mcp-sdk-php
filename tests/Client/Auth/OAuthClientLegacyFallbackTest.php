@@ -328,6 +328,40 @@ final class OAuthClientLegacyFallbackTest extends TestCase
     }
 
     /**
+     * The server root now names another issuer. Every refresh must refuse it:
+     * the first attempt caches that issuer's metadata under the root URL, which
+     * is also the token's issuer, and a retry must not send the old issuer's
+     * refresh token and credentials to the new one (SEP-2352).
+     */
+    public function testConsecutiveRefreshesRefuseAChangedIssuer(): void
+    {
+        [$client, $mockDiscovery] = $this->createClient(enableLegacyFallback: true);
+
+        $otherIssuer = 'https://other.example.net';
+        $mockDiscovery->method('discoverAuthorizationServerMetadataWithoutIssuerMatch')
+            ->willReturn($this->makeMetadata(issuer: $otherIssuer));
+        $mockDiscovery->method('discoverAuthorizationServerMetadata')
+            ->willReturn($this->makeMetadata(issuer: $otherIssuer));
+
+        $tokens = new TokenSet(
+            accessToken: 'access-token',
+            refreshToken: 'refresh-token',
+            resourceUrl: self::RESOURCE_URL,
+            issuer: self::DERIVED_AS_URL,
+            resource: self::RESOURCE_URL
+        );
+
+        foreach (['first', 'second'] as $attempt) {
+            try {
+                $metadata = $this->invokeDiscoverAuthorizationServerMetadataForRefresh($client, $tokens);
+                $this->fail("The {$attempt} refresh would use {$metadata->tokenEndpoint}");
+            } catch (OAuthException $e) {
+                $this->assertStringContainsString('does not match token issuer', $e->getMessage());
+            }
+        }
+    }
+
+    /**
      * Self-healing: legacy markers and cached AS metadata for URLs that PRM
      * later blesses must be invalidated, so subsequent AS discovery re-runs
      * under strict RFC 8414 rules. Guards against a transient-failure-then-

@@ -829,8 +829,18 @@ class OAuthClient implements OAuthClientInterface
             throw OAuthException::tokenRefreshFailed('Token issuer unknown');
         }
 
-        if (isset($this->authServerMetadataCache[$issuer])) {
-            return $this->authServerMetadataCache[$issuer];
+        // Metadata is also cached under the URL it was discovered from, which
+        // in legacy mode may name another issuer. Tokens and credentials are
+        // bound to the issuer that produced them (SEP-2352), so a cache hit
+        // gets the same check as fresh discovery below.
+        $cached = $this->authServerMetadataCache[$issuer] ?? null;
+        if ($cached !== null) {
+            if (!$this->urlsMatch($cached->issuer, $issuer)) {
+                throw OAuthException::tokenRefreshFailed(
+                    "Cached authorization server metadata issuer {$cached->issuer} does not match token issuer {$issuer}"
+                );
+            }
+            return $cached;
         }
 
         if ($this->config->isLegacyOAuthFallbackEnabled()) {

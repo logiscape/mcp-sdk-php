@@ -148,6 +148,14 @@ behavior change.
   development run authorization servers on `http://localhost`, so the
   rollout needs an explicit opt-in for such testing setups rather than a
   silent exception.
+- **Exact issuer comparison in OAuth metadata discovery.** The MCP
+  authorization spec (following RFC 8414 §3.3) requires the `issuer` in an
+  authorization server's metadata to be identical to the identifier used to
+  look it up. The client ignores differences in a trailing slash, a default
+  port, and scheme or host case today; the later checks on pre-registered
+  credentials and on the `iss` response parameter are already exact. The
+  work makes discovery exact too, which can refuse a server that lists its
+  authorization server with, say, a missing trailing slash.
 - **A `Host` allowlist for the reference web client** (`webclient/`), as a
   DNS-rebinding defense for local use, alongside the cross-site checks it
   gained in `v2.0.4`.
