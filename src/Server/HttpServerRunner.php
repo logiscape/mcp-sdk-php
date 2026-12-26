@@ -192,8 +192,12 @@ class HttpServerRunner extends ServerRunner
                 $this->initOptions,
                 $this->logger
             );
-        } elseif ($this->serverSession === null) {
-            // No saved session; create a new one if we don't already have one
+        } else {
+            // No saved state means a client this runner has not served yet.
+            // $this->serverSession may still hold the previous client's
+            // session (one runner can serve many requests under FrankenPHP,
+            // RoadRunner or Swoole), so never reuse it here: its pending
+            // elicitations and samplings would pass to the new client.
             $this->serverSession = new HttpServerSession(
                 $this->transport,
                 $this->initOptions,
